@@ -1,0 +1,7 @@
+sets:
+  left:
+    leader_port: /dev/serial/by-id/usb-ROBOTIS_OpenRB-150_<left leader board>-if00
+    follower_port: /dev/serial/by-id/usb-ROBOTIS_OpenRB-150_<left follower board>-if00
+  right:
+    leader_port: /dev/serial/by-id/usb-ROBOTIS_OpenRB-150_<right leader board>-if00
+    follower_port: /dev/serial/by-id/usb-ROBOTIS_OpenRB-150_<right follower board>-if00
