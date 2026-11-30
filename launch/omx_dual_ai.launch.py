@@ -5,8 +5,10 @@ Each set runs under its own namespace:
     /<set>/...          follower (OMX-F)
     /<set>/leader/...   leader (OMX-L)
 
-Per set the order is the same as in open_manipulator_bringup omx_ai.launch.py:
-follower -> start pose -> leader.
+Per set the order follows open_manipulator_bringup omx_ai.launch.py:
+follower -> start pose -> leader. Two things differ. The start pose leaves the
+base joint where it is unless move_base:=true, and the leader is connected to
+the follower only once its pose is close to the follower pose.
 """
 import os
 import re
@@ -29,6 +31,9 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 DEFAULT_SETS_FILE = os.path.join(REPO_ROOT, 'configs', 'sets.yaml')
 SET_NAME = re.compile(r'^[a-z][a-z0-9_]*$')
 REAL_PLUGIN = 'dynamixel_hardware_interface/DynamixelHardware'
+CONNECT_GUARD = os.path.join(REPO_ROOT, 'scripts', 'connect_guard.py')
+BASE_JOINT = 'joint1'
+ARM_JOINTS = ['joint1', 'joint2', 'joint3', 'joint4', 'joint5']
 
 
 def load_sets(sets_file, selection, use_mock):
@@ -93,7 +98,7 @@ def robot_description(model, port_name, use_mock):
     return ParameterValue(urdf, value_type=str)
 
 
-def start_pose_parameters(name):
+def start_pose_parameters(name, move_base):
     """Upstream start pose of the follower, addressed to this set."""
     path = os.path.join(
         get_package_share_directory('open_manipulator_bringup'),
@@ -101,12 +106,17 @@ def start_pose_parameters(name):
     )
     with open(path, encoding='utf-8') as f:
         params = dict(yaml.safe_load(f)['joint_trajectory_executor']['ros__parameters'])
+    if not move_base and BASE_JOINT in params['joint_names']:
+        base = params['joint_names'].index(BASE_JOINT)
+        params['joint_names'] = [j for j in params['joint_names'] if j != BASE_JOINT]
+        for step in params['step_names']:
+            params[step] = [v for i, v in enumerate(params[step]) if i != base]
     params['action_topic'] = f'/{name}/arm_controller/follow_joint_trajectory'
     params['joint_states_topic'] = f'/{name}/joint_states'
     return params
 
 
-def one_set(name, ports, use_mock):
+def one_set(name, ports, use_mock, options):
     """Actions that start one leader/follower set."""
     bringup_config = os.path.join(
         get_package_share_directory('open_manipulator_bringup'), 'config')
@@ -150,7 +160,7 @@ def one_set(name, ports, use_mock):
         package='open_manipulator_bringup',
         executable='joint_trajectory_executor',
         namespace=follower_ns,
-        parameters=[start_pose_parameters(name)],
+        parameters=[start_pose_parameters(name, options['move_base'])],
         output='screen',
     )
 
@@ -170,11 +180,26 @@ def one_set(name, ports, use_mock):
         package='controller_manager',
         executable='spawner',
         namespace=leader_ns,
-        arguments=[
-            'joint_state_broadcaster',
-            'trigger_position_controller',
-            'joint_trajectory_command_broadcaster',
+        arguments=['joint_state_broadcaster', 'trigger_position_controller'],
+        output='both',
+    )
+    connect_guard = ExecuteProcess(
+        name=f'{name}_connect_guard',
+        cmd=[
+            'python3', CONNECT_GUARD,
+            '--leader-states', f'/{name}/leader/joint_states',
+            '--follower-states', f'/{name}/joint_states',
+            '--joints', *ARM_JOINTS,
+            '--max-diff', str(options['connect_max_diff']),
+            '--timeout', str(options['connect_timeout']),
         ],
+        output='screen',
+    )
+    connect_spawner = Node(
+        package='controller_manager',
+        executable='spawner',
+        namespace=leader_ns,
+        arguments=['joint_trajectory_command_broadcaster'],
         output='both',
     )
     leader_state_publisher = Node(
@@ -221,7 +246,21 @@ def one_set(name, ports, use_mock):
     def after_leader_spawner(event, context):
         if event.returncode != 0:
             return [LogInfo(msg=f'[{name}] leader controllers failed.')]
-        return [trigger_command]
+        return [
+            LogInfo(msg=(
+                f'[{name}] leader ready. Move the leader to the follower pose. '
+                'It connects when they match.')),
+            trigger_command,
+            connect_guard,
+        ]
+
+    def after_connect_guard(event, context):
+        if event.returncode != 0:
+            return [LogInfo(msg=f'[{name}] leader and follower did not match. Not connected.')]
+        return [
+            LogInfo(msg=f'[{name}] connecting the leader to the follower.'),
+            connect_spawner,
+        ]
 
     return [
         LogInfo(msg=f'[{name}] starting the follower.'),
@@ -234,6 +273,8 @@ def one_set(name, ports, use_mock):
             target_action=start_pose, on_exit=after_start_pose)),
         RegisterEventHandler(OnProcessExit(
             target_action=leader_spawner, on_exit=after_leader_spawner)),
+        RegisterEventHandler(OnProcessExit(
+            target_action=connect_guard, on_exit=after_connect_guard)),
     ]
 
 
@@ -244,9 +285,14 @@ def launch_setup(context):
         LaunchConfiguration('sets').perform(context).replace(' ', ''),
         use_mock,
     )
+    options = {
+        'move_base': LaunchConfiguration('move_base').perform(context).lower() == 'true',
+        'connect_max_diff': float(LaunchConfiguration('connect_max_diff').perform(context)),
+        'connect_timeout': float(LaunchConfiguration('connect_timeout').perform(context)),
+    }
     actions = []
     for name, ports in sets.items():
-        actions += one_set(name, ports, use_mock)
+        actions += one_set(name, ports, use_mock, options)
     return actions
 
 
@@ -266,6 +312,21 @@ def generate_launch_description():
             'use_mock_hardware',
             default_value='false',
             description='Use mock hardware instead of the arms.',
+        ),
+        DeclareLaunchArgument(
+            'move_base',
+            default_value='false',
+            description='Move the base joint to 0 in the start pose, as upstream does.',
+        ),
+        DeclareLaunchArgument(
+            'connect_max_diff',
+            default_value='0.5',
+            description='Largest leader/follower joint difference (rad) at which they connect.',
+        ),
+        DeclareLaunchArgument(
+            'connect_timeout',
+            default_value='600',
+            description='Seconds to wait for the leader to match the follower.',
         ),
         OpaqueFunction(function=launch_setup),
     ])
