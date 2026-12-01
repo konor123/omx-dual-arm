@@ -387,13 +387,18 @@ cmd_status() {
     [ -f "$REPO/configs/sets.yaml" ] || say "configs/sets.yaml 이 없습니다. ./omx ports 를 실행하세요."
 }
 
-case "${1:-}" in
-    setup)  shift; cmd_setup "$@" ;;
-    ports)  shift; cmd_ports "$@" ;;
-    start)  shift; cmd_start "$@" ;;
-    stop)   shift; cmd_stop "$@" ;;
-    status) shift; cmd_status "$@" ;;
-    ui)     shift; cmd_ui "$@" ;;
-    ""|help|-h|--help) usage ;;
-    *) warn "모르는 명령: $1"; usage; exit 1 ;;
-esac
+main() {
+    case "${1:-}" in
+        setup)  shift; cmd_setup "$@" ;;
+        ports)  shift; cmd_ports "$@" ;;
+        start)  shift; cmd_start "$@" ;;
+        stop)   shift; cmd_stop "$@" ;;
+        status) shift; cmd_status "$@" ;;
+        ui)     shift; cmd_ui "$@" ;;
+        ""|help|-h|--help) usage ;;
+        *) warn "모르는 명령: $1"; usage; return 1 ;;
+    esac
+}
+
+# One line, so that updating this file while a command runs cannot break it.
+main "$@"; exit $?
