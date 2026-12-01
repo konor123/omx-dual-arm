@@ -88,7 +88,8 @@ cmd_setup() {
     major="$(docker version --format '{{.Server.Version}}' 2>/dev/null | cut -d. -f1)"
     [ "${major:-0}" -ge 24 ] 2>/dev/null || warn "  Docker 24 이상이 필요합니다 (지금: ${major:-알 수 없음})."
     free="$(df -BG --output=avail "$HOME" 2>/dev/null | tail -1 | tr -dc '0-9')"
-    [ "${free:-0}" -ge 35 ] 2>/dev/null || warn "  디스크 여유가 ${free:-?} GB입니다. Cyclo Intelligence에는 35 GB가 필요합니다."
+    running "$CYCLO" || [ "${free:-0}" -ge 50 ] 2>/dev/null \
+        || warn "  디스크 여유가 ${free:-?} GB입니다. 로봇 소프트웨어와 Cyclo Intelligence를 받는 데 약 50 GB가 필요합니다."
     if ! running "$CYCLO" && command -v ss >/dev/null && [ -n "$(ss -ltnH "sport = :${CYCLO_UI_PORT:-7080}" 2>/dev/null)" ]; then
         warn "  포트 ${CYCLO_UI_PORT:-7080}을 다른 프로그램이 쓰고 있습니다. 웹 화면이 열리지 않을 수 있습니다."
     fi

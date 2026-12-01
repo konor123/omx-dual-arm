@@ -6,7 +6,7 @@ ROBOTIS OMX 두 세트(리더 2대, 팔로워 2대)를 한 PC에서 함께 구�
 
 - Ubuntu 22.04 또는 24.04를 직접 설치한 PC와 조립한 OMX. 팔과 카메라는 [Hardware Setup](https://docs.robotis.com/docs/systems/omx/quick_start_guide/setup_hardware)대로 연결한다.
 - [Docker Engine](https://docs.docker.com/engine/install/ubuntu/) 24 이상과 Git. Docker는 [sudo 없이](https://docs.docker.com/engine/install/linux-postinstall/#manage-docker-as-a-non-root-user) 쓸 수 있어야 한다.
-- 디스크 여유 35 GB 이상.
+- 디스크 여유 50 GB 이상. 내려받는 두 이미지가 약 49 GB를 차지한다.
 - 학습과 추론에는 NVIDIA 그래픽 카드(메모리 6 GB 이상)와 RAM 16 GB 이상이 필요하다. 녹화까지는 그래픽 카드가 없어도 된다.
 
 ## 처음 한 번
