@@ -43,7 +43,7 @@ detached()  { local c="$1" pid="$2" log="$3"; shift 3
 count()     { docker exec "$1" ps -eo comm --no-headers 2>/dev/null | grep -c -E "$2"; }
 arms_up()   { [ "$(count "$ROBOT" '^ros2_control_no')" -gt 0 ]; }
 # True when the pid file names a live ros2 process (a pid file can outlive a reboot).
-pid_alive() { docker exec "$1" sh -c "[ -f $2 ] && tr '\\0' ' ' < /proc/\$(cat $2)/cmdline 2>/dev/null | grep -q ros2"; }
+pid_alive() { docker exec "$1" sh -c "[ -f $2 ] && tr '\\0' ' ' < /proc/\$(cat $2)/cmdline | grep -q ros2" 2>/dev/null; }
 
 need_docker() {
     command -v docker >/dev/null || die "Docker가 없습니다. ./omx setup 을 먼저 실행하세요."
@@ -260,6 +260,7 @@ cmd_start() {
         launch_alive || { show_new_lines; warn "팔 프로그램이 끝났습니다."; trap - INT; exit 1; }
     done
     trap - INT
+    show_new_lines
     say ""
     if [ "$leader" = 1 ]; then
         say "연결됐습니다. 팔로워가 리더를 따라 움직입니다."
