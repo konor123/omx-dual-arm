@@ -198,6 +198,8 @@ cmd_start() {
     [ "$leader" = 1 ] || launch_args="$launch_args leader:=false"
     if [ "$MOCK" = 1 ]; then
         launch_args="$launch_args use_mock_hardware:=true"
+        # The mock leader cannot be moved by hand, so a mock run may widen the connect check.
+        [ -z "${OMX_MOCK_CONNECT_MAX_DIFF:-}" ] || launch_args="$launch_args connect_max_diff:=$OMX_MOCK_CONNECT_MAX_DIFF"
         say "mock 하드웨어로 켭니다. 팔은 움직이지 않습니다."
     else
         local name leader_port follower
