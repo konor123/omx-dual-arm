@@ -9,6 +9,7 @@ Per set the order follows open_manipulator_bringup omx_ai.launch.py:
 follower -> start pose -> leader. Two things differ. The start pose leaves the
 base joint where it is unless move_base:=true, and the leader is connected to
 the follower only once its pose is close to the follower pose.
+With leader:=false only the followers start, as upstream omx_f_follower_ai.launch.py does.
 """
 import os
 import re
@@ -36,7 +37,7 @@ BASE_JOINT = 'joint1'
 ARM_JOINTS = ['joint1', 'joint2', 'joint3', 'joint4', 'joint5']
 
 
-def load_sets(sets_file, selection, use_mock):
+def load_sets(sets_file, selection, use_mock, need_leader=True):
     """Return {name: {leader_port, follower_port}} for the sets to start."""
     if not os.path.isfile(sets_file):
         raise RuntimeError(
@@ -70,7 +71,7 @@ def load_sets(sets_file, selection, use_mock):
         )
     if not use_mock:
         for name in names:
-            for key in ('leader_port', 'follower_port'):
+            for key in (('leader_port', 'follower_port') if need_leader else ('follower_port',)):
                 if not os.path.exists(sets[name][key]):
                     raise RuntimeError(
                         f'Set "{name}" {key} {sets[name][key]} does not exist. '
@@ -229,6 +230,8 @@ def one_set(name, ports, use_mock, options):
     def after_follower_spawner(event, context):
         if event.returncode != 0:
             return [LogInfo(msg=f'[{name}] follower controllers failed. Start pose skipped.')]
+        if not options['leader']:
+            return [LogInfo(msg=f'[{name}] follower ready. Leader not started.')]
         return [
             LogInfo(msg=f'[{name}] follower ready. Moving to the start pose.'),
             start_pose,
@@ -281,12 +284,15 @@ def one_set(name, ports, use_mock, options):
 
 def launch_setup(context):
     use_mock = LaunchConfiguration('use_mock_hardware').perform(context).lower() == 'true'
+    leader = LaunchConfiguration('leader').perform(context).lower() == 'true'
     sets = load_sets(
         LaunchConfiguration('sets_file').perform(context),
         LaunchConfiguration('sets').perform(context).replace(' ', ''),
         use_mock,
+        need_leader=leader,
     )
     options = {
+        'leader': leader,
         'move_base': LaunchConfiguration('move_base').perform(context).lower() == 'true',
         'connect_max_diff': float(LaunchConfiguration('connect_max_diff').perform(context)),
         'connect_timeout': float(LaunchConfiguration('connect_timeout').perform(context)),
@@ -313,6 +319,11 @@ def generate_launch_description():
             'use_mock_hardware',
             default_value='false',
             description='Use mock hardware instead of the arms.',
+        ),
+        DeclareLaunchArgument(
+            'leader',
+            default_value='true',
+            description='false starts the followers only, with no start pose, for a model to move them.',
         ),
         DeclareLaunchArgument(
             'move_base',

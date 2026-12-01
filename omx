@@ -28,7 +28,8 @@ usage() {
   status           지금 무엇이 켜져 있는지 보여 준다
   ui               웹 화면만 다시 연다
 
-start 옵션: --no-ui (웹 화면 생략)  -y (확인 질문 생략)
+start 옵션: --no-leader (리더 없이 팔로워만. 학습한 모델로 움직일 때)
+            --no-ui (웹 화면 생략)  -y (확인 질문 생략)
 EOF
 }
 
@@ -82,6 +83,14 @@ cmd_setup() {
     fi
     if ! docker info >/dev/null 2>&1; then
         die "Docker를 sudo 없이 쓸 수 없습니다. https://docs.docker.com/engine/install/linux-postinstall/#manage-docker-as-a-non-root-user 를 따른 뒤 로그아웃하고 다시 로그인하세요."
+    fi
+    local major free
+    major="$(docker version --format '{{.Server.Version}}' 2>/dev/null | cut -d. -f1)"
+    [ "${major:-0}" -ge 24 ] 2>/dev/null || warn "  Docker 24 이상이 필요합니다 (지금: ${major:-알 수 없음})."
+    free="$(df -BG --output=avail "$HOME" 2>/dev/null | tail -1 | tr -dc '0-9')"
+    [ "${free:-0}" -ge 35 ] 2>/dev/null || warn "  디스크 여유가 ${free:-?} GB입니다. Cyclo Intelligence에는 35 GB가 필요합니다."
+    if ! running "$CYCLO" && command -v ss >/dev/null && [ -n "$(ss -ltnH "sport = :${CYCLO_UI_PORT:-7080}" 2>/dev/null)" ]; then
+        warn "  포트 ${CYCLO_UI_PORT:-7080}을 다른 프로그램이 쓰고 있습니다. 웹 화면이 열리지 않을 수 있습니다."
     fi
 
     say "[2/5] 로봇 소프트웨어"
@@ -166,10 +175,11 @@ start_cameras() {
 }
 
 cmd_start() {
-    local ui=1 sets=() arg
+    local ui=1 leader=1 sets=() arg
     for arg in "$@"; do
         case "$arg" in
             --no-ui) ui=0 ;;
+            --no-leader) leader=0 ;;
             -y) ASSUME_YES=1 ;;
             -*) die "모르는 옵션: $arg" ;;
             *) sets+=("$arg") ;;
@@ -185,17 +195,24 @@ cmd_start() {
     count_sets="$(echo "$names" | wc -l)"
 
     local launch_args="sets:=$selected"
+    [ "$leader" = 1 ] || launch_args="$launch_args leader:=false"
     if [ "$MOCK" = 1 ]; then
         launch_args="$launch_args use_mock_hardware:=true"
         say "mock 하드웨어로 켭니다. 팔은 움직이지 않습니다."
     else
-        local name leader follower
-        while read -r name leader follower; do
-            rexec test -e "$leader"   || die "'$name' 리더 보드가 보이지 않습니다. USB 케이블을 확인하세요."
+        local name leader_port follower
+        while read -r name leader_port follower; do
+            [ "$leader" = 0 ] || rexec test -e "$leader_port" \
+                || die "'$name' 리더 보드가 보이지 않습니다. USB 케이블을 확인하세요."
             rexec test -e "$follower" || die "'$name' 팔로워 보드가 보이지 않습니다. USB 케이블과 12 V 전원을 확인하세요."
         done < <(config ports "${sets[@]}")
         say "켜는 세트: $selected"
-        say "팔로워가 스스로 움직입니다. 팔로워 주변을 비우고 12 V 플러그를 손 닿는 곳에 두세요."
+        if [ "$leader" = 1 ]; then
+            say "팔로워가 스스로 움직입니다. 팔로워 주변을 비우고 12 V 플러그를 손 닿는 곳에 두세요."
+        else
+            say "리더 없이 팔로워만 켭니다. 팔로워에 힘이 들어가고, 웹 화면에서 모델을 실행하면 스스로 움직입니다."
+            say "팔로워 주변을 비우고 12 V 플러그를 손 닿는 곳에 두세요."
+        fi
         confirm "준비됐으면"
     fi
 
@@ -232,6 +249,7 @@ cmd_start() {
             announced=1
         fi
         [ "$(log_count 'connecting the leader')" -ge "$count_sets" ] && break
+        [ "$leader" = 0 ] && [ "$(log_count 'Leader not started')" -ge "$count_sets" ] && break
         if log_has 'did not match'; then
             warn "리더가 제때 맞춰지지 않아 연결하지 않았습니다. ./omx stop 뒤에 다시 시작하세요."
             trap - INT
@@ -241,7 +259,11 @@ cmd_start() {
     done
     trap - INT
     say ""
-    say "연결됐습니다. 팔로워가 리더를 따라 움직입니다."
+    if [ "$leader" = 1 ]; then
+        say "연결됐습니다. 팔로워가 리더를 따라 움직입니다."
+    else
+        say "팔로워가 켜졌습니다."
+    fi
 
     [ "$ui" = 1 ] && cmd_ui $(echo "$names")
     say ""
@@ -262,6 +284,11 @@ cmd_ui() {
     local dir="$CYCLO_DIR/shared/shared/robot_configs"
     local installed="/root/ros2_ws/install/shared/share/shared/robot_configs"
     [ -d "$dir" ] || die "Cyclo Intelligence 폴더를 찾지 못했습니다: $CYCLO_DIR"
+    # Keep the generated files out of the checkout's git status.
+    local exclude="$CYCLO_DIR/.git/info/exclude" pattern="shared/shared/robot_configs/omx_*_config.yaml"
+    [ -d "$CYCLO_DIR/.git/info" ] && ! grep -qxF "$pattern" "$exclude" 2>/dev/null && echo "$pattern" >> "$exclude"
+    # A registered config whose source file is gone would stop Cyclo from starting.
+    cexec sh -c "for f in $installed/omx_*_config.yaml; do [ -e \"\$f\" ] || rm -f \"\$f\"; done" 2>/dev/null
     for name in $names; do
         local file="$dir/omx_${name}_config.yaml" tmp
         tmp="$(mktemp)"
@@ -277,7 +304,7 @@ cmd_ui() {
     if [ "$changed" = 1 ]; then
         say "  세트 설정을 등록합니다."
         pid_alive "$CYCLO" "$RUN/cyclo.pid" && { stop_pid "$CYCLO" "$RUN/cyclo.pid"; sleep 5; }
-        cexec bash -ic "cd /root/ros2_ws && colcon build --symlink-install --packages-select shared" \
+        cexec bash -ic "cd /root/ros2_ws && colcon build --symlink-install --paths src/cyclo_intelligence/shared" \
             > /dev/null 2>&1 || warn "  등록하지 못했습니다. 로봇 종류에$types 이(가) 보이지 않을 수 있습니다."
     fi
     if ! pid_alive "$CYCLO" "$RUN/cyclo.pid"; then
@@ -292,6 +319,7 @@ cmd_ui() {
         if ! pid_alive "$CYCLO" "$RUN/cyclo.pid"; then
             cexec tail -n 5 "$RUN/cyclo.log" 2>/dev/null | sed -E 's/\x1b\[[0-9;]*m//g' >&2
             rm -f "${files[@]}"
+            for name in $names; do cexec rm -f "$installed/omx_${name}_config.yaml" 2>/dev/null; done
             die "  Cyclo Intelligence가 시작되지 않아 세트 설정을 지웠습니다. 팔은 그대로 켜져 있습니다."
         fi
         cexec grep -a -q 'cyclo_data node ready' "$RUN/cyclo.log" 2>/dev/null \
@@ -300,7 +328,7 @@ cmd_ui() {
 
     say "  $UI_URL"
     say "  로봇 종류:$types"
-    say "  쓸 세트의 로봇 종류를 고르고 Set Robot Type, 왼쪽 메뉴의 Record 를 누르세요."
+    say "  쓸 세트의 로봇 종류를 고르고 Set Robot Type 을 누르세요. 녹화는 왼쪽 메뉴의 Record, 모델 실행은 Inference 입니다."
     if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && command -v xdg-open >/dev/null; then
         xdg-open "$UI_URL" >/dev/null 2>&1 &
     fi
