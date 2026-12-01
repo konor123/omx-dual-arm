@@ -1,0 +1,192 @@
+#!/usr/bin/env python3
+"""Find which OpenRB-150 board is which arm and write configs/sets.yaml.
+
+Runs inside the robot container while no robot program is running.
+Sends only DYNAMIXEL READ instructions. Never writes to a motor.
+"""
+import argparse
+import glob
+import os
+import re
+import select
+import sys
+import termios
+import time
+
+BOARDS = '/dev/serial/by-id/usb-ROBOTIS_OpenRB-150_*'
+CAMERAS = '/dev/v4l/by-id/*-video-index0'
+LEADER_IDS = range(1, 7)
+FOLLOWER_IDS = range(11, 17)
+POSITION = (132, 4)
+MOVED = 0.08  # rad
+
+
+def crc16(data):
+    crc = 0
+    for b in data:
+        crc ^= b << 8
+        for _ in range(8):
+            crc = ((crc << 1) ^ 0x8005) & 0xFFFF if crc & 0x8000 else (crc << 1) & 0xFFFF
+    return crc
+
+
+def open_port(path):
+    fd = os.open(path, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
+    a = termios.tcgetattr(fd)
+    a[0] = 0
+    a[1] = 0
+    a[2] = termios.CS8 | termios.CLOCAL | termios.CREAD
+    a[3] = 0
+    a[4] = termios.B1000000
+    a[5] = termios.B1000000
+    a[6][termios.VMIN] = 0
+    a[6][termios.VTIME] = 0
+    termios.tcsetattr(fd, termios.TCSANOW, a)
+    termios.tcflush(fd, termios.TCIOFLUSH)
+    return fd
+
+
+def read_register(fd, dxl_id, address, length, timeout=0.05):
+    body = bytes([0xFF, 0xFF, 0xFD, 0x00, dxl_id, 7, 0, 0x02,
+                  address & 0xFF, address >> 8, length & 0xFF, length >> 8])
+    crc = crc16(body)
+    termios.tcflush(fd, termios.TCIFLUSH)
+    os.write(fd, body + bytes([crc & 0xFF, crc >> 8]))
+    want = 11 + length
+    buf = b''
+    end = time.monotonic() + timeout
+    while len(buf) < want:
+        left = end - time.monotonic()
+        if left <= 0:
+            return None
+        ready, _, _ = select.select([fd], [], [], left)
+        if ready:
+            buf += os.read(fd, 64)
+            start = buf.find(b'\xff\xff\xfd\x00')
+            if start > 0:
+                buf = buf[start:]
+    packet = buf[:want]
+    if packet[:4] != b'\xff\xff\xfd\x00' or packet[4] != dxl_id or packet[7] != 0x55:
+        return None
+    if crc16(packet[:-2]) != (packet[-2] | packet[-1] << 8):
+        return None
+    return int.from_bytes(packet[9:9 + length], 'little', signed=True)
+
+
+def positions(port, ids):
+    """Joint angles (rad) of the motors that answer on one board."""
+    fd = open_port(port)
+    try:
+        result = {}
+        for dxl_id in ids:
+            raw = read_register(fd, dxl_id, *POSITION)
+            if raw is not None:
+                result[dxl_id] = (raw - 2048) * 0.0015339808
+        return result
+    finally:
+        os.close(fd)
+
+
+def classify(ports):
+    leaders, followers = [], []
+    for port in ports:
+        if len(positions(port, LEADER_IDS)) >= 5:
+            leaders.append(port)
+        elif len(positions(port, FOLLOWER_IDS)) >= 5:
+            followers.append(port)
+        else:
+            print(f'  응답 없음: {os.path.basename(port)} (전원과 케이블을 확인하세요)')
+    return leaders, followers
+
+
+def moved_board(ports, ids, before):
+    best, best_change = None, 0.0
+    for port in ports:
+        now = positions(port, ids)
+        change = max(
+            (abs(now[i] - before[port][i]) for i in now if i in before[port]), default=0.0)
+        if change > best_change:
+            best, best_change = port, change
+    return best if best_change >= MOVED else None
+
+
+def pair_sets(names, leaders, followers):
+    sets = {}
+    leaders, followers = list(leaders), list(followers)
+    for index, name in enumerate(names):
+        if len(leaders) == 1 and len(followers) == 1 and index == len(names) - 1:
+            sets[name] = (leaders[0], followers[0])
+            break
+        while True:
+            before_l = {p: positions(p, LEADER_IDS) for p in leaders}
+            before_f = {p: positions(p, FOLLOWER_IDS) for p in followers}
+            input(f"\n'{name}' 세트의 리더와 팔로워를 손으로 조금씩 움직인 뒤 Enter를 누르세요. ")
+            leader = moved_board(leaders, LEADER_IDS, before_l)
+            follower = moved_board(followers, FOLLOWER_IDS, before_f)
+            if leader and follower:
+                break
+            missing = '리더' if not leader else '팔로워'
+            print(f'  {missing}가 움직인 것을 찾지 못했습니다. 관절을 더 크게 움직여 주세요.')
+        sets[name] = (leader, follower)
+        leaders.remove(leader)
+        followers.remove(follower)
+        print(f"  '{name}' 세트를 찾았습니다.")
+    return sets
+
+
+def choose_cameras():
+    devices = sorted(glob.glob(CAMERAS))
+    cameras = {}
+    if not devices:
+        return cameras
+    print('\n카메라:')
+    for number, device in enumerate(devices, 1):
+        print(f'  {number}. {os.path.basename(device)}')
+    answer = input('웹 화면에 쓸 카메라 번호를 순서대로 입력하세요 (예: 2 3, 없으면 Enter): ')
+    for number in answer.split():
+        if number.isdigit() and 1 <= int(number) <= len(devices):
+            cameras[f'camera{len(cameras) + 1}'] = devices[int(number) - 1]
+    return cameras
+
+
+def write(path, sets, cameras):
+    lines = ['sets:']
+    for name, (leader, follower) in sets.items():
+        lines += [f'  {name}:', f'    leader_port: {leader}', f'    follower_port: {follower}']
+    if cameras:
+        lines.append('cameras:')
+        lines += [f'  {name}: {device}' for name, device in cameras.items()]
+    with open(path, 'w', encoding='utf-8') as f:
+        f.write('\n'.join(lines) + '\n')
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--out', required=True)
+    args = parser.parse_args()
+
+    ports = sorted(glob.glob(BOARDS))
+    if not ports:
+        sys.exit('보드가 보이지 않습니다. USB 케이블과 팔로워 12 V 전원을 확인하세요.')
+    leaders, followers = classify(ports)
+    print(f'리더 {len(leaders)}대, 팔로워 {len(followers)}대를 찾았습니다.')
+    count = min(len(leaders), len(followers))
+    if count == 0:
+        sys.exit('리더와 팔로워가 한 대씩은 있어야 합니다.')
+
+    default = ['left', 'right'][:count] if count <= 2 else [f'set{i + 1}' for i in range(count)]
+    answer = input(f'세트 이름 {count}개를 공백으로 구분해 입력하세요 [{" ".join(default)}]: ').split()
+    names = answer or default
+    if len(names) != count or len(set(names)) != count:
+        sys.exit(f'이름은 서로 다른 {count}개여야 합니다.')
+    if any(not re.match(r'^[a-z][a-z0-9_]*$', n) or n == 'leader' for n in names):
+        sys.exit('이름은 영어 소문자로 시작하고 소문자, 숫자, 밑줄만 쓸 수 있습니다.')
+
+    sets = pair_sets(names, leaders, followers)
+    cameras = choose_cameras()
+    write(args.out, sets, cameras)
+    print(f'\n저장했습니다: {len(sets)}세트, 카메라 {len(cameras)}대')
+
+
+if __name__ == '__main__':
+    main()

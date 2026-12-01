@@ -192,6 +192,7 @@ def one_set(name, ports, use_mock, options):
             '--joints', *ARM_JOINTS,
             '--max-diff', str(options['connect_max_diff']),
             '--timeout', str(options['connect_timeout']),
+            '--ros-args', '-r', f'__ns:=/{name}',
         ],
         output='screen',
     )
