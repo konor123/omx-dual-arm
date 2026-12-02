@@ -1,4 +1,4 @@
-# omx-knot
+# omx-dual-arm
 
 ROBOTIS OMX 두 세트(리더 2대, 팔로워 2대)를 한 PC에서 함께 구동하고, 모방학습 웹 화면(Cyclo Intelligence)까지 명령 하나로 켠다.
 
@@ -12,8 +12,8 @@ ROBOTIS OMX 두 세트(리더 2대, 팔로워 2대)를 한 PC에서 함께 구�
 ## 처음 한 번
 
 ```bash
-git clone https://github.com/konor123/omx-knot
-cd omx-knot
+git clone https://github.com/konor123/omx-dual-arm
+cd omx-dual-arm
 ./omx setup
 ./omx ports
 ```

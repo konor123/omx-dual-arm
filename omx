@@ -9,7 +9,7 @@ ROBOT_DIR="${OMX_ROBOT_DIR:-$HOME/open_manipulator}"
 CYCLO_DIR="${OMX_CYCLO_DIR:-$HOME/cyclo_intelligence}"
 MOCK="${OMX_MOCK:-0}"
 UI_URL="http://localhost:${CYCLO_UI_PORT:-7080}"
-IN="/opt/omx-knot"          # this repo inside the robot container
+IN="/opt/omx-dual-arm"      # this repo inside the robot container
 RUN="/tmp/omx"              # logs and pid files inside the containers
 LAUNCH_LOG="$RUN/launch.log"
 
