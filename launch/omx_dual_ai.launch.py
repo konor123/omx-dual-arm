@@ -6,13 +6,19 @@ Each set runs under its own namespace:
     /<set>/leader/...   leader (OMX-L)
 
 Per set the order follows open_manipulator_bringup omx_ai.launch.py:
-follower -> start pose -> leader. Two things differ. The start pose leaves the
-base joint where it is unless move_base:=true, and the leader is connected to
-the follower only once its pose is close to the follower pose.
+follower -> start pose -> leader. Three things differ. The start pose leaves the
+base joint where it is unless move_base:=true, the sets run their start poses
+one after another, and the leader is connected to the follower only once its
+pose is close to the follower pose.
 With leader:=false only the followers start, as upstream omx_f_follower_ai.launch.py does.
+
+With two or more sets and configs/guard.yaml, the collision guard
+(omx_collision_guard) sits between /<set>/leader/joint_trajectory and each
+follower, and checks every start pose path before it runs.
 """
 import os
 import re
+import sys
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
@@ -33,6 +39,8 @@ DEFAULT_SETS_FILE = os.path.join(REPO_ROOT, 'configs', 'sets.yaml')
 SET_NAME = re.compile(r'^[a-z][a-z0-9_]*$')
 REAL_PLUGIN = 'dynamixel_hardware_interface/DynamixelHardware'
 CONNECT_GUARD = os.path.join(REPO_ROOT, 'scripts', 'connect_guard.py')
+GUARD_PACKAGE = os.path.join(REPO_ROOT, 'omx_collision_guard')
+DEFAULT_GUARD_FILE = os.path.join(REPO_ROOT, 'configs', 'guard.yaml')
 BASE_JOINT = 'joint1'
 ARM_JOINTS = ['joint1', 'joint2', 'joint3', 'joint4', 'joint5']
 
@@ -117,14 +125,76 @@ def start_pose_parameters(name, move_base):
     return params
 
 
-def one_set(name, ports, use_mock, options):
+class StartSequence:
+    """Runs the start poses of the sets one at a time, in the order given.
+
+    Two followers that unfold together can meet in front of their bases, so a
+    set moves only after the set before it has finished. Once a set fails, the
+    sets after it do not move.
+    """
+
+    def __init__(self, names):
+        self.names = list(names)
+        self.ready = {}
+        self.begin = {}
+        self.turn = 0
+        self.running = False
+        self.failed = None
+
+    def follower_ready(self, name, ok):
+        self.ready[name] = ok
+        if not ok and self.failed is None:
+            self.failed = name
+        actions = self._advance()
+        if ok and self.turn < len(self.names) and self.names[self.turn] != name and \
+                self.names.index(name) > self.turn:
+            actions.append(LogInfo(msg=(
+                f'[{name}] follower ready. Waiting for {self.names[self.turn]} '
+                'to finish its start pose.')))
+        return actions
+
+    def finished(self, name, ok):
+        self.running = False
+        if not ok and self.failed is None:
+            self.failed = name
+        self.turn = self.names.index(name) + 1
+        return self._advance()
+
+    def _advance(self):
+        actions = []
+        while not self.running and self.turn < len(self.names):
+            name = self.names[self.turn]
+            if name not in self.ready:
+                break
+            if self.failed is not None and self.failed != name:
+                actions.append(LogInfo(msg=(
+                    f'[{name}] start pose not run because {self.failed} did not get ready. '
+                    'Leader not started.')))
+                self.turn += 1
+                continue
+            if not self.ready[name]:
+                self.turn += 1
+                continue
+            self.running = True
+            actions += self.begin[name]()
+        return actions
+
+
+def one_set(name, ports, use_mock, options, sequence):
     """Actions that start one leader/follower set."""
     bringup_config = os.path.join(
         get_package_share_directory('open_manipulator_bringup'), 'config')
     follower_ns = name
     leader_ns = f'{name}/leader'
+    guard = options['guard']
 
     follower_urdf = robot_description('omx_f', ports['follower_port'], use_mock)
+    # With the guard, arm_controller keeps its own input topic and the guard
+    # publishes the checked commands there.
+    follower_remap = [] if guard else [(
+        f'/{name}/arm_controller/joint_trajectory',
+        f'/{name}/leader/joint_trajectory',
+    )]
     follower_control = Node(
         package='controller_manager',
         executable='ros2_control_node',
@@ -134,10 +204,7 @@ def one_set(name, ports, use_mock, options):
             os.path.join(
                 bringup_config, 'omx_f_follower_ai', 'hardware_controller_manager.yaml'),
         ],
-        remappings=[(
-            f'/{name}/arm_controller/joint_trajectory',
-            f'/{name}/leader/joint_trajectory',
-        )],
+        remappings=follower_remap,
         output='both',
     )
     follower_spawner = Node(
@@ -157,13 +224,31 @@ def one_set(name, ports, use_mock, options):
         }],
         output='both',
     )
+    start_params = start_pose_parameters(name, options['move_base'])
     start_pose = Node(
         package='open_manipulator_bringup',
         executable='joint_trajectory_executor',
         namespace=follower_ns,
-        parameters=[start_pose_parameters(name, options['move_base'])],
+        parameters=[start_params],
         output='screen',
     )
+    start_check = None
+    if guard:
+        start_check = ExecuteProcess(
+            name=f'{name}_start_pose_check',
+            cmd=[
+                'python3', '-m', 'omx_collision_guard.start_check',
+                '--guard-file', options['guard_file'],
+                '--sets', ','.join(options['set_names']),
+                '--set', name,
+                '--joints', *start_params['joint_names'],
+                *[f'--step={",".join(str(v) for v in start_params[step])}'
+                  for step in start_params['step_names']],
+                '--ros-args', '-r', f'__node:={name}_start_pose_check',
+            ],
+            additional_env=guard_env(),
+            output='screen',
+        )
 
     leader_urdf = robot_description('omx_l', ports['leader_port'], use_mock)
     leader_control = Node(
@@ -227,25 +312,48 @@ def one_set(name, ports, use_mock, options):
         ],
     )
 
-    def after_follower_spawner(event, context):
-        if event.returncode != 0:
-            return [LogInfo(msg=f'[{name}] follower controllers failed. Start pose skipped.')]
-        if not options['leader']:
-            return [LogInfo(msg=f'[{name}] follower ready. Leader not started.')]
+    def begin_start_pose():
+        if guard:
+            return [
+                LogInfo(msg=f'[{name}] follower ready. Checking the start pose path.'),
+                start_check,
+            ]
         return [
             LogInfo(msg=f'[{name}] follower ready. Moving to the start pose.'),
             start_pose,
         ]
 
+    sequence.begin[name] = begin_start_pose
+
+    def after_follower_spawner(event, context):
+        if event.returncode != 0:
+            failed = [LogInfo(msg=f'[{name}] follower controllers failed. Start pose skipped.')]
+            return failed + (sequence.follower_ready(name, False) if options['leader'] else [])
+        if not options['leader']:
+            return [LogInfo(msg=f'[{name}] follower ready. Leader not started.')]
+        return sequence.follower_ready(name, True)
+
+    def after_start_check(event, context):
+        if event.returncode != 0:
+            return [LogInfo(msg=(
+                f'[{name}] start pose refused by the collision guard. Leader not started.'
+            ))] + sequence.finished(name, False)
+        return [
+            LogInfo(msg=f'[{name}] start pose path is clear. Moving to the start pose.'),
+            start_pose,
+        ]
+
     def after_start_pose(event, context):
         if event.returncode != 0:
-            return [LogInfo(msg=f'[{name}] start pose did not finish. Leader not started.')]
+            return [LogInfo(msg=(
+                f'[{name}] start pose did not finish. Leader not started.'
+            ))] + sequence.finished(name, False)
         return [
             LogInfo(msg=f'[{name}] start pose reached. Starting the leader.'),
             leader_control,
             leader_spawner,
             leader_state_publisher,
-        ]
+        ] + sequence.finished(name, True)
 
     def after_leader_spawner(event, context):
         if event.returncode != 0:
@@ -266,7 +374,7 @@ def one_set(name, ports, use_mock, options):
             connect_spawner,
         ]
 
-    return [
+    actions = [
         LogInfo(msg=f'[{name}] starting the follower.'),
         follower_control,
         follower_spawner,
@@ -280,6 +388,10 @@ def one_set(name, ports, use_mock, options):
         RegisterEventHandler(OnProcessExit(
             target_action=connect_guard, on_exit=after_connect_guard)),
     ]
+    if start_check is not None:
+        actions.append(RegisterEventHandler(OnProcessExit(
+            target_action=start_check, on_exit=after_start_check)))
+    return actions
 
 
 def launch_setup(context):
@@ -296,11 +408,67 @@ def launch_setup(context):
         'move_base': LaunchConfiguration('move_base').perform(context).lower() == 'true',
         'connect_max_diff': float(LaunchConfiguration('connect_max_diff').perform(context)),
         'connect_timeout': float(LaunchConfiguration('connect_timeout').perform(context)),
+        'set_names': list(sets),
+        'guard_file': LaunchConfiguration('guard_file').perform(context),
     }
+    options['guard'] = use_guard(
+        LaunchConfiguration('guard').perform(context).lower(), options['guard_file'], list(sets))
+
     actions = []
+    if options['guard']:
+        guard = ExecuteProcess(
+            name='collision_guard',
+            cmd=[
+                'python3', '-m', 'omx_collision_guard.node',
+                '--guard-file', options['guard_file'],
+                '--sets', ','.join(sets),
+                '--rejoin-max-diff', str(options['connect_max_diff']),
+                '--ros-args', '-r', '__node:=collision_guard',
+            ],
+            additional_env=guard_env(),
+            output='screen',
+        )
+        actions += [
+            LogInfo(msg=f'[guard] collision guard on for {", ".join(sets)}.'),
+            guard,
+            RegisterEventHandler(OnProcessExit(
+                target_action=guard,
+                on_exit=lambda event, context: [LogInfo(msg=(
+                    '[guard] Collision guard exited. Followers no longer take commands.'))])),
+        ]
+    elif len(sets) > 1:
+        actions.append(LogInfo(msg='[guard] collision guard off.'))
+    sequence = StartSequence(sets)
     for name, ports in sets.items():
-        actions += one_set(name, ports, use_mock, options)
+        actions += one_set(name, ports, use_mock, options, sequence)
     return actions
+
+
+def guard_env():
+    return {'PYTHONPATH': os.pathsep.join(
+        p for p in (GUARD_PACKAGE, os.environ.get('PYTHONPATH', '')) if p)}
+
+
+def use_guard(mode, guard_file, names):
+    """Whether to run the collision guard. Raises when guard.yaml does not fit the sets."""
+    if mode not in ('auto', 'true', 'false'):
+        raise RuntimeError(f'guard:={mode} must be auto, true or false.')
+    if mode == 'false' or len(names) < 2:
+        return False
+    if not os.path.isfile(guard_file):
+        if mode == 'true':
+            raise RuntimeError(
+                f'{guard_file} not found. Copy configs/guard.example.yaml to '
+                'configs/guard.yaml and fill in where each follower stands.')
+        return False
+    if GUARD_PACKAGE not in sys.path:
+        sys.path.insert(0, GUARD_PACKAGE)
+    from omx_collision_guard.layout import load
+    try:
+        load(guard_file, names)
+    except ValueError as error:
+        raise RuntimeError(str(error)) from None
+    return True
 
 
 def generate_launch_description():
@@ -339,6 +507,18 @@ def generate_launch_description():
             'connect_timeout',
             default_value='600',
             description='Seconds to wait for the leader to match the follower.',
+        ),
+        DeclareLaunchArgument(
+            'guard',
+            default_value='auto',
+            description=(
+                'Collision guard between the followers. auto runs it when two or more sets '
+                'start and guard_file exists.'),
+        ),
+        DeclareLaunchArgument(
+            'guard_file',
+            default_value=DEFAULT_GUARD_FILE,
+            description='YAML file with where each follower stands and what it holds.',
         ),
         OpaqueFunction(function=launch_setup),
     ])

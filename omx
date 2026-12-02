@@ -27,6 +27,7 @@ usage() {
   stop             전부 끈다
   status           지금 무엇이 켜져 있는지 보여 준다
   ui               웹 화면만 다시 연다
+  guard            팔로워의 위치와 두 팔 사이 간격을 보여 준다 (팔이 꺼진 상태에서 configs/guard.yaml 확인)
 
 start 옵션: --no-leader (리더 없이 팔로워만. 학습한 모델로 움직일 때)
             --no-ui (웹 화면 생략)  -y (확인 질문 생략)
@@ -58,12 +59,19 @@ need_robot() {
     fi
 }
 
+SYNCED="launch scripts configs omx_collision_guard"
+
+# Replace each folder whole, so a file deleted here (such as configs/guard.yaml) is gone there too.
 sync_repo() {
     rexec mkdir -p "$IN" "$RUN"
+    rexec rm -rf "$IN/.incoming"
+    rexec mkdir -p "$IN/.incoming"
     local d
-    for d in launch scripts configs; do
-        docker cp "$REPO/$d" "$ROBOT:$IN/" >/dev/null || die "컨테이너로 파일을 복사하지 못했습니다: $d"
+    for d in $SYNCED; do
+        docker cp "$REPO/$d" "$ROBOT:$IN/.incoming/" >/dev/null || die "컨테이너로 파일을 복사하지 못했습니다: $d"
     done
+    rexec sh -c "cd '$IN' && for d in $SYNCED; do rm -rf \"\$d\" && mv \".incoming/\$d\" \"\$d\" || exit 1; done; rmdir .incoming" \
+        || die "컨테이너의 파일을 바꾸지 못했습니다."
 }
 
 config() { rexec python3 "$IN/scripts/config_tool.py" "$@"; }
@@ -144,8 +152,8 @@ show_new_lines() {   # print the lines of the launch log that matter, once each
     [ "$total" -gt "$SHOWN" ] || return 0
     rexec sed -n "$((SHOWN + 1)),${total}p" "$LAUNCH_LOG" \
         | sed -E 's/\x1b\[[0-9;]*m//g' \
-        | grep -a -E 'launch\.user\]: \[|connect_guard\]: |Error opening serial port|no status packet|Traceback' \
-        | sed -E 's/^.*launch\.user\]: //; s/^.*connect_guard\]: /    /'
+        | grep -a -E 'launch\.user\]: \[|connect_guard\]: |collision_guard\]: |start_pose_check\]: |Error opening serial port|no status packet|Traceback' \
+        | sed -E 's/^.*launch\.user\]: //; s/^.*(connect_guard|collision_guard|start_pose_check)\]: /    /'
     SHOWN="$total"
 }
 
@@ -194,6 +202,13 @@ cmd_start() {
     local selected count_sets
     selected="$(echo "$names" | paste -sd, -)"
     count_sets="$(echo "$names" | wc -l)"
+    if [ "$count_sets" -gt 1 ]; then
+        if [ -f "$REPO/configs/guard.yaml" ]; then
+            say "충돌 방지: 켜짐 (configs/guard.yaml)"
+        else
+            warn "충돌 방지가 꺼져 있습니다. 두 팔로워가 서로 닿을 수 있으면 configs/guard.yaml 을 만드세요 (README의 '충돌 방지')."
+        fi
+    fi
 
     local launch_args="sets:=$selected"
     [ "$leader" = 1 ] || launch_args="$launch_args leader:=false"
@@ -234,7 +249,7 @@ cmd_start() {
     while :; do
         sleep 1
         show_new_lines
-        if log_has 'Error opening serial port|no status packet|controllers failed|did not finish|Caught exception in launch'; then
+        if log_has 'Error opening serial port|no status packet|controllers failed|did not finish|start pose refused|start pose not run|STOP: |Collision guard exited|Caught exception in launch'; then
             rexec grep -a -E 'Error|ERROR|exception' "$LAUNCH_LOG" | sed -E 's/\x1b\[[0-9;]*m//g' | tail -5 >&2
             trap - INT
             if log_has 'Moving to the start pose'; then
@@ -338,6 +353,17 @@ cmd_ui() {
     fi
 }
 
+# ---------------------------------------------------------------- guard
+
+cmd_guard() {
+    need_robot
+    arms_up && die "팔이 켜져 있습니다. ./omx stop 뒤에 다시 실행하세요."
+    [ -f "$REPO/configs/guard.yaml" ] \
+        || die "configs/guard.yaml 이 없습니다. configs/guard.example.yaml 을 복사해 팔로워가 선 자리를 적으세요."
+    sync_repo
+    docker exec -it "$ROBOT" python3 "$IN/scripts/guard_watch.py" "$@" || exit 1
+}
+
 # ---------------------------------------------------------------- stop
 
 stop_pid() {   # container, pid file
@@ -380,6 +406,13 @@ cmd_status() {
         say "Zenoh: $([ "$(count "$ROBOT" '^rmw_zenohd')" -gt 0 ] && echo 켜짐 || echo 꺼짐)"
         say "팔 제어 프로그램: $(count "$ROBOT" '^ros2_control_no')개 (세트마다 팔로워 1, 리더 1)"
         say "카메라: $(count "$ROBOT" '^usb_cam_node_ex')대"
+        if rexec pgrep -f omx_collision_guard.node >/dev/null 2>&1; then
+            say "충돌 방지: 켜짐"
+            rexec sh -c "grep -a 'collision_guard\]: ' $LAUNCH_LOG 2>/dev/null | tail -1" \
+                | sed -E 's/\x1b\[[0-9;]*m//g; s/^.*collision_guard\]: /  마지막 기록: /'
+        else
+            say "충돌 방지: 꺼짐"
+        fi
         say "보드: $(rexec sh -c 'ls /dev/serial/by-id/ 2>/dev/null | grep -c OpenRB-150')개"
     fi
     if running "$CYCLO"; then
@@ -396,6 +429,7 @@ main() {
         stop)   shift; cmd_stop "$@" ;;
         status) shift; cmd_status "$@" ;;
         ui)     shift; cmd_ui "$@" ;;
+        guard)  shift; cmd_guard "$@" ;;
         ""|help|-h|--help) usage ;;
         *) warn "모르는 명령: $1"; usage; return 1 ;;
     esac
