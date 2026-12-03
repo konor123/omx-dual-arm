@@ -2,7 +2,7 @@
 
 작성일: 2026-12-03
 
-외부 논의(ChatGPT 대화 「모방학습과 Video to Sim to Real」)에서 나온 제안을 이 프로젝트의 계획(`PLAN.md`: 두 팔로워를 300 mm 간격으로 나란히 두고 300 × 200 mm 수건을 갠다)과 장비에 비추어 검토하고, 시뮬레이션을 쓸 경우의 후보로 Newton을 살펴본다. 논의가 인용한 연구와 함께, 논의가 검색했으나 인용하지 않은 연구도 확인했다(4.5절).
+외부 논의(ChatGPT 대화 「모방학습과 Video to Sim to Real」)에서 나온 제안을 이 프로젝트의 계획(`PLAN.md`: 두 팔로워를 300 mm 간격으로 나란히 두고 300 × 200 mm 수건을 갠다)과 장비에 비추어 검토하고, 시뮬레이션을 쓸 경우의 후보로 Newton과 Genesis World를 살펴본다. 논의가 인용한 연구와 함께, 논의가 검색했으나 인용하지 않은 연구도 확인했다(4.5절).
 
 ## 1. 논의의 질문과 제안
 
@@ -212,7 +212,43 @@ GPU가 없는 PC의 CPU(6코어 12스레드 데스크톱 CPU, RAM 15 GB, Ubuntu 
 - 한계: Isaac Sim 전체를 대신하지 않는다(물리 엔진과 간단한 뷰어·센서). 천 해석기가 실험 단계이고, 1.0 이후 매달 마이너 버전이 나와 설정 변경을 따라가야 한다. `cloth_franka`는 정해진 키프레임을 따르는 시연이지 강화학습 환경이 아니다. ROS 2 연결이 없다.
 - 쓸 자리: 기본 목표를 달성한 뒤, `cloth_franka`를 출발점으로 Franka를 나란히 둔 OMX-F 두 대로 바꾸고(로봇 쪽 해석기는 armature를 넣은 Featherstone이나 MuJoCo) 300 × 200 mm 수건과 매트를 놓아 "끌기·집기·들어 늘어뜨리기로 펼칠 수 있는가"와 동작별 도달 범위를 먼저 확인하는 도구로 쓴다. 학습 파이프라인으로 쓸지는 그 결과와 실물 비교를 보고 정한다.
 
-### 6.3 다른 후보
+### 6.3 Genesis World
+
+[Genesis World](https://github.com/Genesis-Embodied-AI/genesis-world)(옛 이름 Genesis)는 강체, PBD, FEM, MPM, SPH 해석기와 렌더러를 묶은 오픈소스 시뮬레이션 플랫폼이다. 코드는 Apache 2.0이다.
+
+| 항목 | 내용 |
+|---|---|
+| 버전 | 1.5.0(2026-11-23)([PyPI](https://pypi.org/project/genesis-world/)) |
+| 설치 | PyTorch를 먼저 설치하고 `pip install genesis-world`. Python 3.12 이상 3.15 미만 |
+| 계산 장치 | CPU, NVIDIA CUDA, AMD ROCm(`gs.amdgpu`), Apple Metal. 커널 컴파일러 Quadrants는 AMD GPU에 ROCm 5.2 이상이 필요하다고 적었다 |
+| AMD GPU | `gs.amdgpu`는 ROCm용 PyTorch가 있어야 한다. AMD의 ROCm 7.2.1 Radeon 지원표에는 Windows와 Linux 모두 RX 9000 계열과 RX 7000 계열(gfx1200·1201·1100·1101)만 있고 RDNA2(RX 6000 계열)는 없다([Windows](https://rocm.docs.amd.com/projects/radeon-ryzen/en/latest/docs/compatibility/compatibilityrad/windows/windows_compatibility.html), [Linux](https://rocm.docs.amd.com/projects/radeon-ryzen/en/latest/docs/compatibility/compatibilityrad/native_linux/native_linux_compatibility.html)) |
+| 천 | PBD 천(`gs.materials.PBD.Cloth`)과 FEM 천(`gs.materials.FEM.Cloth`, IPC 결합기에서 마찰 사용). PBD 천의 정점을 강체 링크에 붙이는 기능(`fix_particles_to_link`)이 있다 |
+| 로봇과 천 예제 | `examples/ipc/ipc_robot_cloth_teleop.py`: Franka를 키보드로 움직여 FEM 천을 집는다. 손가락 두 개를 IPC와 양방향으로 결합하고 천의 마찰계수는 0.5다 |
+| IPC 결합기 | 천의 자기 충돌과 변형체를 쥐는 그리퍼에 쓰라고 안내한다. 필요한 `pyuipc`는 문서상 x86 Linux·Windows의 CPU 또는 NVIDIA GPU를 지원한다([IPC 문서](https://genesis-world.readthedocs.io/en/latest/user_guide/physics/coupling/ipc_coupler.html)). 그러나 1.5.0의 결합기 소스는 IPC 엔진을 `Engine("cuda", …)`로 고정해 두어, CPU 백엔드에서도 NVIDIA GPU가 없으면 장면을 만들 때 멈춘다 |
+| 로봇 불러오기 | URDF, MJCF, USD 등. OMX-F의 끝단 고정 링크(`end_effector_link`)는 앞 링크에 합쳐진다 |
+
+CPU 두 대(6코어 12스레드 데스크톱 CPU, 하나는 WSL2 Ubuntu 24.04, 하나는 Windows 11)에서 Genesis World 1.5.0을 CPU용 PyTorch 2.15.0과 함께 시험했다. 두 번째 PC에는 AMD Radeon RX 6700 XT가 있다. 천은 Genesis 기본 자산 `cloth.obj`(정점 6,400개)를 300 × 200 mm로 줄여 PBD 입자 2,805개(입자 크기 5 mm)로 썼고, 시간 간격 2 ms, 하위 스텝 10이다. Newton 시험과 해석기·시간 간격·천 격자가 달라 속도를 비율로 견주지 않는다.
+
+| 시험 | Linux (WSL2) | Windows |
+|---|---|---|
+| 설치 | PyTorch 38초, Genesis 102초, 4.2 GB | 같은 방법으로 설치됨 |
+| `gs.amdgpu` | 해당 없음 | 실패: "Torch device 'cuda' not available for backend 'gs.amdgpu'" (CPU용 PyTorch이고, RX 6700 XT는 ROCm 지원 목록에 없다) |
+| 천만 (매트 위로 떨어뜨림) | 실시간의 0.008 | 실시간의 0.011 |
+| OMX-F URDF | 자유도 7개로 불러왔다. 관절 값이 모두 0일 때 link1\~link5의 위치가 충돌 방지 패키지의 기구 모델과 같다. 메시 경로(`package://`)를 절대 경로로 바꾼 사본을 썼다 | 같음 |
+| OMX-F 자세 유지 (PD 제어) | 실시간의 0.80, 안정 | 실시간의 0.72, 안정 |
+| OMX-F + 천 | 천 모서리 정점을 link5에 붙이고 2번 관절로 들어 올렸다. 모서리가 0.137 m까지 올라가고 나머지는 매트에 남았다. 실시간의 0.007 | 같은 결과, 실시간의 0.010 |
+| 그리퍼가 천을 마찰로 집기 (IPC) | 실패: 장면을 만들 때 "CUDA driver version is insufficient for CUDA runtime version" | 시험하지 않음 |
+
+WSL2에서는 OMX-F 장면을 만들 때 X 서버 연결 오류로 멈춰, 화면 연결(`DISPLAY`, `WAYLAND_DISPLAY`)을 끄고 실행했다.
+
+판단
+
+- 확인한 것: Linux와 Windows 모두 설치되고 OMX-F를 불러온다. CPU에서 로봇만 있는 장면은 실시간에 가깝고, PBD 천은 실시간의 1/100 안팎이다.
+- 천을 정점 고정으로 붙이는 방식은 CPU에서 되지만, 집기 실패를 감춘다. 그리퍼가 천을 마찰로 집는 경로(IPC)는 1.5.0에서 NVIDIA GPU가 있어야 한다.
+- AMD GPU를 지원한다는 점은 RX 6000 계열에는 해당하지 않는다. 이 프로젝트의 장비로는 Newton과 마찬가지로 NVIDIA GPU가 있는 PC에서만 실제로 쓸 수 있다.
+- Newton과 견주면, 로봇이 천을 마찰로 집는 시뮬레이션은 Newton 쪽이 바로 쓸 수 있는 예제(`cloth_franka`)가 있고 CPU에서도 돈다. Genesis World는 NVIDIA GPU에서 IPC 경로를 시험한 뒤 다시 견준다.
+
+### 6.4 다른 후보
 
 MuJoCo는 Newton 안에 MuJoCo Warp 해석기로 들어 있어 따로 고르지 않아도 같은 장면에서 비교할 수 있다. FlingBot, Cloth Funnels, ClothPPO는 NVIDIA FleX 기반의 PyFleX/SoftGym 위에 만든 시뮬레이터를 썼다. 여기에 OMX 모델을 올리는 비용은 확인하지 않았다.
 
@@ -239,6 +275,7 @@ MuJoCo는 Newton 안에 MuJoCo Warp 해석기로 들어 있어 따로 고르지 
 ## 8. 확인하지 못한 것
 
 - 팔이 연결된 PC의 GPU에서 Newton 실행, 드라이버 버전, 천과 로봇 장면의 메모리 사용량.
+- NVIDIA GPU에서 Genesis World의 IPC 결합기로 그리퍼가 천을 집는 동작과 그 속도.
 - OMX 그리퍼로 300 × 200 mm 수건을 집고, 끌고, 들어 늘어뜨리는 동작의 실제 성공률, 끌릴 때의 부하와 미끄러짐.
 - D455로 매트 위 수건의 높이 편차를 얼마나 정확히 재는지.
 - 이 장비에서 텔레옵 시연 1회와 시뮬레이션 구축·학습에 드는 실제 시간.
@@ -247,6 +284,7 @@ MuJoCo는 Newton 안에 MuJoCo Warp 해석기로 들어 있어 따로 고르지 
 ## 9. 참고 자료
 
 - Newton: [GitHub](https://github.com/newton-physics/newton), [문서 1.8.0](https://newton-physics.github.io/newton/1.8.0/), [VBD 해석기](https://newton-physics.github.io/newton/1.8.0/solvers/vbd.html), [PyPI](https://pypi.org/project/newton/)
+- Genesis World: [GitHub](https://github.com/Genesis-Embodied-AI/genesis-world), [IPC 결합기](https://genesis-world.readthedocs.io/en/latest/user_guide/physics/coupling/ipc_coupler.html), [PyPI](https://pypi.org/project/genesis-world/), [Quadrants](https://github.com/Genesis-Embodied-AI/quadrants)
 - OMX-F URDF: [ROBOTIS-GIT/open_manipulator](https://github.com/ROBOTIS-GIT/open_manipulator) `open_manipulator_description/urdf/omx_f/omx_f.urdf`
 - RealSense D450 계열: [제품 페이지](https://www.realsenseai.com/product-family/450-series/)
 - 대규모 모방학습: [π0](https://arxiv.org/abs/2410.24164), [π0.7](https://arxiv.org/abs/2604.15483), [ALOHA Unleashed](https://arxiv.org/abs/2410.13126), [UMI](https://arxiv.org/abs/2402.10329)
