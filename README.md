@@ -72,8 +72,8 @@ cd omx-dual-arm
 |---|---|
 | `clearance` | 이보다 가까워지는 명령은 보내지 않는다. 기본 20 |
 | `stop_clearance` | 두 팔이 이보다 가까워지려 하면 모두 세운다. 기본 10 |
-| `lookahead` | 지금 속도로 몇 초 앞까지 내다볼지(초). 0~1. 기본 0.15 |
-| `velocity_deadband` | 0.1초 동안 이보다 덜 움직인 관절은 멈춘 것으로 본다(도). 0~5. 기본 0.3. 팔이 서 있는데 잡음 때문에 모두 서면 올린다 |
+| `lookahead` | 지금 속도로 몇 초 앞까지 내다볼지(초). 0\~1. 기본 0.15 |
+| `velocity_deadband` | 0.1초 동안 이보다 덜 움직인 관절은 멈춘 것으로 본다(도). 0\~5. 기본 0.3. 팔이 서 있는데 잡음 때문에 모두 서면 올린다 |
 | `drift` | 아주 느린 접근은 간격이 `stop_clearance`보다 이만큼 더 줄었을 때 세운다. `stop_clearance`보다 작아야 한다. 기본 3 |
 | `sets.<세트>.base` | 베이스 회전축(1번 관절 축)이 작업대와 만나는 점 `[x, y, z]` |
 | `sets.<세트>.yaw` | 1번 관절 값이 0일 때 팔이 뻗는 방향. x축에서 시계 반대 방향으로 잰다. 베이스를 반대로 고정해 1번 관절이 약 −π일 때 작업 방향을 보면, 작업 방향에 180을 더한다 |
@@ -111,7 +111,7 @@ cd omx-dual-arm
 
 | 공식 문서 | 이 저장소 |
 |---|---|
-| Setup 1~3번 (Cyclo Intelligence 설치와 시작) | `./omx setup` |
+| Setup 1\~3번 (Cyclo Intelligence 설치와 시작) | `./omx setup` |
 | Setup 4번 (터미널 네 개: Zenoh, 팔, 카메라, Cyclo Intelligence) | `./omx start left` |
 | 웹 화면에서 `omx_f` 선택 | `omx_left`처럼 켠 세트를 선택 |
 | Training 2번 (팔 끄기) | `./omx stop` |
