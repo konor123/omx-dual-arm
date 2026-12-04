@@ -98,6 +98,33 @@ def cyclo_config(set_name, cameras):
     return {'orchestrator': {'ros__parameters': {robot_type: section}}}
 
 
+def cyclo_dual_config(cameras):
+    """omx_dual: both followers as one robot type, through the joint name relay (SPEC-300 4.1, 4.2)."""
+    sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+    from dual_arm import ARMS, cyclo_dual_config as build
+    from dual_relay import EVENTS, action_topic, command_input, state_input, state_output
+    # The relay's inputs are recorded too, so each episode can be checked against them.
+    extra = ['/tf', EVENTS] + [state_input(a) for a in ARMS] + [command_input(a) for a in ARMS]
+    try:
+        return build(
+            ARMS, list(cameras) or None,
+            state_topics={arm: state_output(arm) for arm in ARMS},
+            action_topics={arm: action_topic(arm) for arm in ARMS},
+            extra_topics=extra)
+    except ValueError as error:
+        fail(f'omx_dual 설정을 만들 수 없습니다: {error}')
+
+
+def dual_check(path):
+    """Fail unless configs/dual_arm.yaml can be used by the policy gate and ./omx pose."""
+    sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+    from policy_gate import load_config
+    try:
+        load_config(path)
+    except ValueError as error:
+        fail(f'configs/dual_arm.yaml 을 쓸 수 없습니다: {error}')
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--file', default=DEFAULT_FILE)
@@ -106,6 +133,9 @@ def main():
         sub.add_parser(name).add_argument('names', nargs='*')
     sub.add_parser('cameras')
     sub.add_parser('cyclo-config').add_argument('set')
+    sub.add_parser('cyclo-dual-config')
+    sub.add_parser('dual-check').add_argument(
+        '--dual-file', default=os.path.join(REPO, 'configs', 'dual_arm.yaml'))
     sub.add_parser('data-dir').add_argument(
         '--raw', action='store_true', help='print the configured path without checking it here')
     guard = sub.add_parser('guard-check')
@@ -136,6 +166,10 @@ def main():
             print(data_dir(data))
     elif args.command == 'guard-check':
         guard_check(args.guard_file, select(data, args.names))
+    elif args.command == 'cyclo-dual-config':
+        yaml.safe_dump(cyclo_dual_config(cameras), sys.stdout, sort_keys=False, default_flow_style=False)
+    elif args.command == 'dual-check':
+        dual_check(args.dual_file)
     elif args.command == 'cyclo-config':
         select(data, [args.set])
         yaml.safe_dump(

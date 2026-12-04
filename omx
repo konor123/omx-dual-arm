@@ -32,10 +32,12 @@ usage() {
   guard            팔로워의 위치와 두 팔 사이 간격을 보여 준다 (팔이 꺼진 상태에서 configs/guard.yaml 확인)
   joints [세트...] 팔이 꺼진 상태에서 네 팔의 관절 값과 공급 전압을 읽기만 해서 보여 준다
   monitor          모터 상태 기록을 지켜본다. 경보와 기록 끊김을 크게 알린다 (구동 중 터미널 앞에 띄워 둔다)
+  pose <이름>      두 팔로워를 configs/poses.yaml 의 자세(start, end, wait)로 한 팔씩 옮긴다 (--no-leader 로 켠 뒤)
 
 start 옵션: --no-leader (리더 없이 팔로워만. 학습한 모델로 움직일 때)
             --no-ui (웹 화면 생략)  -y (확인 질문 생략)
             --no-monitor (모터 상태 기록을 켜지 않는다. 기록이 제어 주기에 주는 영향을 잴 때만)
+pose 옵션:  -y (확인 질문 생략)  --poses-file <컨테이너 안 경로> (시험용)
 EOF
 }
 
@@ -44,7 +46,9 @@ rexec()     { docker exec "$ROBOT" "$@"; }
 cexec()     { docker exec "$CYCLO" "$@"; }
 # Detached command in a container, through an interactive shell so that the
 # container's ~/.bashrc (ROS, Zenoh settings) applies as in a terminal.
+# The old log and pid file go first: the start is asynchronous and callers wait for lines in the new log.
 detached()  { local c="$1" pid="$2" log="$3"; shift 3
+              docker exec "$c" rm -f "$log" "$pid" 2>/dev/null
               docker exec -d "$c" bash -ic "mkdir -p $RUN; echo \$\$ > $pid; exec $* > $log 2>&1"; }
 count()     { docker exec "$1" ps -eo comm --no-headers 2>/dev/null | grep -c -E "$2"; }
 arms_up()   { [ "$(count "$ROBOT" '^ros2_control_no')" -gt 0 ]; }
@@ -69,17 +73,21 @@ need_robot() {
 SYNCED="launch scripts configs omx_collision_guard"
 
 # Replace each folder whole, so a file deleted here (such as configs/guard.yaml) is gone there too.
-sync_repo() {
-    rexec mkdir -p "$IN" "$RUN"
-    rexec rm -rf "$IN/.incoming"
-    rexec mkdir -p "$IN/.incoming"
-    local d
+sync_to() {   # container
+    local c="$1" d
+    docker exec "$c" mkdir -p "$IN" "$RUN"
+    docker exec "$c" rm -rf "$IN/.incoming"
+    docker exec "$c" mkdir -p "$IN/.incoming"
     for d in $SYNCED; do
-        docker cp "$REPO/$d" "$ROBOT:$IN/.incoming/" >/dev/null || die "컨테이너로 파일을 복사하지 못했습니다: $d"
+        docker cp "$REPO/$d" "$c:$IN/.incoming/" >/dev/null || die "컨테이너로 파일을 복사하지 못했습니다: $d"
     done
-    rexec sh -c "cd '$IN' && for d in $SYNCED; do rm -rf \"\$d\" && mv \".incoming/\$d\" \"\$d\" || exit 1; done; rmdir .incoming" \
+    docker exec "$c" sh -c "cd '$IN' && for d in $SYNCED; do rm -rf \"\$d\" && mv \".incoming/\$d\" \"\$d\" || exit 1; done; rmdir .incoming" \
         || die "컨테이너의 파일을 바꾸지 못했습니다."
 }
+sync_repo() { sync_to "$ROBOT"; }
+
+# The sets list is exactly left and right: the omx_dual robot type, relay and policy gate apply.
+is_dual() { [ "$(echo "$1" | sort | paste -sd, -)" = "left,right" ]; }
 
 config() { rexec python3 "$IN/scripts/config_tool.py" "$@"; }
 
@@ -261,6 +269,20 @@ cmd_start() {
         say "충돌 방지: 켜짐 (configs/guard.yaml)"
     fi
 
+    local dual=0
+    if is_dual "$names" && [ "$leader" = 0 ]; then
+        dual=1
+        [ -f "$REPO/configs/dual_arm.yaml" ] \
+            || die "리더 없이 두 세트를 켜려면 configs/dual_arm.yaml 이 있어야 합니다. configs/dual_arm.example.yaml 을 복사해 값을 확인하세요 (README의 '양팔 추론')."
+        config dual-check || die "configs/dual_arm.yaml 을 고친 뒤 다시 시작하세요."
+        if ! running "$CYCLO"; then
+            docker start "$CYCLO" >/dev/null 2>&1 \
+                || die "Cyclo 컨테이너가 없어 정책 명령 관문을 켤 수 없습니다. ./omx setup 을 먼저 실행하세요. 팔은 켜지 않았습니다."
+            sleep 3
+        fi
+        say "정책 명령 관문: 팔을 켠 뒤 켭니다 (configs/dual_arm.yaml)"
+    fi
+
     local launch_args="sets:=$selected"
     [ "$count_sets" -gt 1 ] && launch_args="$launch_args guard:=true"
     [ "$leader" = 1 ] || launch_args="$launch_args leader:=false"
@@ -294,6 +316,7 @@ cmd_start() {
 
     say "팔"
     rexec rm -f "$LAUNCH_LOG"
+    rexec sh -c "printf 'MOCK=%s\nLEADER=%s\nSETS=%s\n' '$MOCK' '$leader' '$selected' > $RUN/start.env"
     detached "$ROBOT" "$RUN/launch.pid" "$LAUNCH_LOG" \
         ros2 launch "$IN/launch/omx_dual_ai.launch.py" $launch_args
     trap 'say ""; abort_start "중단합니다." 130' INT
@@ -340,6 +363,7 @@ cmd_start() {
     else
         warn "모터 상태 기록을 켜지 않았습니다(--no-monitor). 온도와 경보를 볼 수 없으니 제어 주기를 잴 때만 쓰세요."
     fi
+    [ "$dual" = 1 ] && start_gate
     [ "$ui" = 1 ] && cmd_ui $(echo "$names")
     say ""
     say "끝낼 때는 팔로워 그리퍼를 테이블에 내려놓고: ./omx stop"
@@ -362,11 +386,56 @@ start_monitor() {   # set names, leader flag. A monitor that does not start is r
             say "모터 상태 기록: 켜짐. 구동하는 동안 다른 터미널에서 ./omx monitor 를 띄워 두세요."
             return 0
         fi
-        pid_alive "$ROBOT" "$RUN/monitor.pid" || break
+        pid_alive "$ROBOT" "$RUN/monitor.pid" || [ "$i" -lt 5 ] || break
         sleep 1
     done
     rexec tail -n 3 "$RUN/monitor.log" 2>/dev/null | sed 's/^/  /' >&2
     warn "모터 상태 기록이 시작되지 않았습니다. 팔은 켜져 있습니다. 2단계 구동 전에 원인을 확인하세요."
+}
+
+GATE_LOG="$RUN/policy_gate.log"
+GATE_TRIALS="$RUN/policy_gate_trials.jsonl"
+
+start_gate() {   # the policy gate, in the Cyclo container. Without it no policy target reaches the followers.
+    local i
+    sync_to "$CYCLO"
+    cexec rm -f "$GATE_LOG"
+    detached "$CYCLO" "$RUN/policy_gate.pid" "$GATE_LOG" \
+        python3 "$IN/scripts/policy_gate.py" --config "$IN/configs/dual_arm.yaml" --record "$GATE_TRIALS"
+    for i in $(seq 1 30); do
+        if cexec grep -a -q 'Policy gate:' "$GATE_LOG" 2>/dev/null; then
+            say "정책 명령 관문: 켜짐. 모델의 목표는 관문과 충돌 방지를 거쳐 팔로워로 갑니다."
+            return 0
+        fi
+        # The pid file appears a moment after the detached start.
+        pid_alive "$CYCLO" "$RUN/policy_gate.pid" || [ "$i" -lt 5 ] || break
+        sleep 1
+    done
+    cexec tail -n 5 "$GATE_LOG" 2>/dev/null | sed -E 's/\x1b\[[0-9;]*m//g; s/^/  /' >&2
+    warn "정책 명령 관문이 켜지지 않았습니다. 모델을 실행해도 목표가 팔로워에 닿지 않습니다. 팔은 켜져 있습니다."
+}
+
+data_dir_now() {   # prints data_dir from this PC's configs/sets.yaml, or nothing
+    docker cp "$REPO/configs/sets.yaml" "$ROBOT:$RUN/sets-now.yaml" >/dev/null 2>&1
+    rexec python3 "$IN/scripts/config_tool.py" --file "$RUN/sets-now.yaml" data-dir --raw 2>/dev/null
+}
+
+save_gate_records() {   # copies the policy gate log and trial records to data_dir/gate on this PC
+    cexec test -f "$GATE_LOG" 2>/dev/null || return 0
+    local dir stamp f
+    stamp="$(date +%Y%m%d-%H%M%S)"
+    if ! dir="$(data_dir_now)" || [ -z "$dir" ]; then
+        warn "configs/sets.yaml 에 data_dir 이 없어 정책 명령 관문 기록을 Cyclo 컨테이너의 $RUN 에만 남겼습니다."
+        return 0
+    fi
+    mkdir -p "$dir/gate" 2>/dev/null || { warn "$dir/gate 를 만들지 못했습니다. 관문 기록은 Cyclo 컨테이너의 $RUN 에 있습니다."; return 0; }
+    for f in "$GATE_LOG" "$GATE_TRIALS"; do
+        cexec test -f "$f" 2>/dev/null || continue
+        docker cp "$CYCLO:$f" "$dir/gate/$stamp-$(basename "$f")" >/dev/null 2>&1 \
+            || warn "$f 를 $dir/gate 로 복사하지 못했습니다."
+    done
+    cexec rm -f "$GATE_LOG" "$GATE_TRIALS"
+    say "정책 명령 관문 기록: $dir/gate"
 }
 
 save_monitor_records() {   # copies the motor records to data_dir/monitor on this PC
@@ -414,10 +483,17 @@ cmd_ui() {
     [ -d "$CYCLO_DIR/.git/info" ] && ! grep -qxF "$pattern" "$exclude" 2>/dev/null && echo "$pattern" >> "$exclude"
     # A registered config whose source file is gone would stop Cyclo from starting.
     cexec sh -c "for f in $installed/omx_*_config.yaml; do [ -e \"\$f\" ] || rm -f \"\$f\"; done" 2>/dev/null
-    for name in $names; do
+    local configs="$names"
+    if is_dual "$names"; then
+        configs="$names dual"
+    elif [ "$(echo "$names" | wc -l)" -gt 1 ]; then
+        warn "  세트 이름이 left, right가 아니라 양팔 로봇 종류 omx_dual 을 등록하지 않았습니다."
+    fi
+    for name in $configs; do
         local file="$dir/omx_${name}_config.yaml" tmp
         tmp="$(mktemp)"
-        config cyclo-config "$name" > "$tmp" && grep -q "omx_${name}:" "$tmp" \
+        if [ "$name" = dual ]; then config cyclo-dual-config > "$tmp"; else config cyclo-config "$name" > "$tmp"; fi
+        grep -q "omx_${name}:" "$tmp" \
             || { rm -f "$tmp"; die "웹 화면 설정을 만들지 못했습니다."; }
         if ! cmp -s "$tmp" "$file"; then mv "$tmp" "$file"; chmod 644 "$file"; changed=1; else rm -f "$tmp"; fi
         cexec test -e "$installed/omx_${name}_config.yaml" || changed=1
@@ -444,7 +520,7 @@ cmd_ui() {
         if ! pid_alive "$CYCLO" "$RUN/cyclo.pid"; then
             cexec tail -n 5 "$RUN/cyclo.log" 2>/dev/null | sed -E 's/\x1b\[[0-9;]*m//g' >&2
             rm -f "${files[@]}"
-            for name in $names; do cexec rm -f "$installed/omx_${name}_config.yaml" 2>/dev/null; done
+            for name in $configs; do cexec rm -f "$installed/omx_${name}_config.yaml" 2>/dev/null; done
             die "  Cyclo Intelligence가 시작되지 않아 세트 설정을 지웠습니다. 팔은 그대로 켜져 있습니다."
         fi
         cexec grep -a -q 'cyclo_data node ready' "$RUN/cyclo.log" 2>/dev/null \
@@ -454,6 +530,7 @@ cmd_ui() {
     say "  $UI_URL"
     say "  로봇 종류:$types"
     say "  쓸 세트의 로봇 종류를 고르고 Set Robot Type 을 누르세요. 녹화는 왼쪽 메뉴의 Record, 모델 실행은 Inference 입니다."
+    is_dual "$names" && say "  두 팔을 한 정책으로 녹화·실행할 때는 omx_dual 을 고릅니다."
     if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && command -v xdg-open >/dev/null; then
         xdg-open "$UI_URL" >/dev/null 2>&1 &
     fi
@@ -484,6 +561,40 @@ cmd_joints() {
     fi
 }
 
+# ---------------------------------------------------------------- pose
+
+cmd_pose() {
+    local args=() arg env
+    for arg in "$@"; do
+        case "$arg" in
+            -y) ASSUME_YES=1 ;;
+            *) args+=("$arg") ;;
+        esac
+    done
+    [ "${#args[@]}" -gt 0 ] || die "사용법: ./omx pose <자세 이름>. 자세는 configs/poses.yaml 의 start, end, wait 입니다."
+    need_robot
+    arms_up || die "팔이 꺼져 있습니다. ./omx start --no-leader 로 두 세트를 켠 뒤 실행하세요."
+    env="$(rexec cat "$RUN/start.env" 2>/dev/null)"
+    echo "$env" | grep -qx 'LEADER=1' && die "리더가 연결돼 있습니다. ./omx stop 뒤 ./omx start --no-leader 로 켜세요."
+    sync_repo
+    local confirm=--confirm
+    { echo "$env" | grep -qx 'MOCK=1' || [ "${ASSUME_YES:-0}" = 1 ]; } && confirm=""
+    rexec pgrep -f 'scripts/pose\.py' >/dev/null 2>&1 \
+        && die "다른 ./omx pose 가 실행 중입니다. 그 창에서 끝내거나 ./omx stop 을 실행하세요."
+    # A signal to this script does not reach the command in the container; end it there too.
+    trap 'rexec pkill -INT -f "scripts/pose\.py" 2>/dev/null; exit 130' INT TERM HUP
+    # Standard input goes to the container only for the confirmation question.
+    local tty=""
+    [ -n "$confirm" ] && tty=-i
+    [ -t 0 ] && [ -t 1 ] && tty=-it
+    docker exec $tty "$ROBOT" bash -ic \
+        "PYTHONPATH=$IN/omx_collision_guard:\$PYTHONPATH python3 -u $IN/scripts/pose.py $(printf '%q ' "${args[@]}") $confirm" 2>&1 \
+        | grep --line-buffered -v -E 'cannot set terminal process group|no job control'
+    local rc="${PIPESTATUS[0]}"
+    trap - INT TERM HUP
+    return "$rc"
+}
+
 # ---------------------------------------------------------------- stop
 
 stop_pid() {   # container, pid file
@@ -492,7 +603,7 @@ stop_pid() {   # container, pid file
 }
 
 # Robot processes still running in the robot container: "<count> <name>" per name.
-ROBOT_PROCS='ros2_control_node|connect_guard\.py|omx_collision_guard\.[a-z_]+|dxl_monitor\.py|policy_gate\.py|usb_cam_node_exe'
+ROBOT_PROCS='ros2_control_node|connect_guard\.py|omx_collision_guard\.[a-z_]+|dxl_monitor\.py|dual_relay\.py|scripts/pose\.py|usb_cam_node_exe'
 robot_left() {
     docker exec "$ROBOT" ps -eo args --no-headers 2>/dev/null \
         | grep -o -E "$ROBOT_PROCS" | sort | uniq -c | sed -E 's/^ *//'
@@ -505,13 +616,20 @@ cmd_stop() {
         say "프로그램을 끄면 팔로워에 힘이 풀립니다. 팔로워 그리퍼를 테이블에 내려놓으세요."
         confirm "내려놓았으면"
     fi
-    if running "$ROBOT"; then
-        stop_pid "$ROBOT" "$RUN/policy_gate.pid"
-    fi
+    local gate_left=""
     if running "$CYCLO"; then
+        stop_pid "$CYCLO" "$RUN/policy_gate.pid"
+        local i
+        for i in $(seq 1 10); do
+            cexec pgrep -f 'scripts/policy_gate\.py' >/dev/null 2>&1 || break
+            sleep 1
+        done
+        cexec pgrep -f 'scripts/policy_gate\.py' >/dev/null 2>&1 && gate_left="1 policy_gate.py (Cyclo 컨테이너)"
+        save_gate_records
         stop_pid "$CYCLO" "$RUN/cyclo.pid"
     fi
     if running "$ROBOT"; then
+        rexec pkill -INT -f 'scripts/pose\.py' 2>/dev/null
         stop_pid "$ROBOT" "$RUN/monitor.pid"
         stop_cameras
         stop_pid "$ROBOT" "$RUN/launch.pid"
@@ -524,6 +642,7 @@ cmd_stop() {
         rexec pkill -INT -x rmw_zenohd 2>/dev/null
         stop_pid "$ROBOT" "$RUN/zenohd.pid"
         save_monitor_records
+        [ -n "$gate_left" ] && left="$(printf '%s\n%s' "$left" "$gate_left" | sed '/^$/d')"
         if [ -n "$left" ]; then
             warn "15초 안에 끝나지 않은 로봇 프로세스가 있습니다 (개수 이름):"
             echo "$left" | sed 's/^/  /' >&2
@@ -547,6 +666,7 @@ cmd_status() {
         say "팔 제어 프로그램: $(count "$ROBOT" '^ros2_control_no')개 (세트마다 팔로워 1, 리더 1)"
         say "카메라: $(count "$ROBOT" '^usb_cam_node_ex')대"
         say "모터 상태 기록: $(pid_alive "$ROBOT" "$RUN/monitor.pid" && echo 켜짐 || echo 꺼짐)"
+        say "관절 이름 중계(omx_dual): $(rexec pgrep -f 'scripts/dual_relay\.py' >/dev/null 2>&1 && echo 켜짐 || echo 꺼짐)"
         if rexec pgrep -f omx_collision_guard.node >/dev/null 2>&1; then
             say "충돌 방지: 켜짐"
             rexec sh -c "grep -a 'collision_guard\]: ' $LAUNCH_LOG 2>/dev/null | tail -1" \
@@ -557,6 +677,7 @@ cmd_status() {
         say "보드: $(rexec sh -c 'ls /dev/serial/by-id/ 2>/dev/null | grep -c OpenRB-150')개"
     fi
     if running "$CYCLO"; then
+        say "정책 명령 관문: $(pid_alive "$CYCLO" "$RUN/policy_gate.pid" && echo 켜짐 || echo 꺼짐)"
         say "웹 화면: $(curl -s -o /dev/null --max-time 3 "$UI_URL" && echo "$UI_URL" || echo 꺼짐)"
     fi
     [ -f "$REPO/configs/sets.yaml" ] || say "configs/sets.yaml 이 없습니다. ./omx ports 를 실행하세요."
@@ -573,6 +694,7 @@ main() {
         guard)  shift; cmd_guard "$@" ;;
         joints) shift; cmd_joints "$@" ;;
         monitor) shift; cmd_monitor "$@" ;;
+        pose)   shift; cmd_pose "$@" ;;
         ""|help|-h|--help) usage ;;
         *) warn "모르는 명령: $1"; usage; return 1 ;;
     esac

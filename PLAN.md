@@ -545,7 +545,7 @@ eval/                     모델 목록, 평가 결과 CSV
 archive/                  폐기한 계획
 ```
 
-지금 있는 것은 `TODOs.md`, `specs/`, `omx`, `launch/`, `configs/`의 예시 파일(`sets.example.yaml`, `guard.example.yaml`), `omx_collision_guard/`(1번 관절 검사 포함), `scripts/`의 연결 가드·포트 찾기·관절 진단·카메라 설정·충돌 방지 표시·모터 상태 기록·기록 검사와 결과 요약·양팔 설정과 정책 명령 관문의 판단 부분, `examples/`, `archive/`, `docs/`의 조사 자료와 기록 양식(`docs/templates/`)이다. 관절 이름 중계(3단계 2번에서 중계 노드를 고를 때), 정책 명령 관문의 ROS 연결, 실제 `configs/sets.yaml`과 `configs/guard.yaml`, `configs/poses.yaml`, `docs/`의 과제 정의서·기준 사진·기록, `eval/`은 단계를 진행하며 만든다. `towel_canon/`은 7단계를 진행할 때 만든다. 무엇을 만들지는 `specs/`가, 남은 일은 `TODOs.md`가 정한다.
+지금 있는 것은 `TODOs.md`, `specs/`, `omx`, `launch/`, `configs/`의 예시 파일(`sets.example.yaml`, `guard.example.yaml`, `dual_arm.example.yaml`), `omx_collision_guard/`(1번 관절 검사, 사건 토픽 포함), `scripts/`의 연결 가드·포트 찾기·관절 진단·카메라 설정·충돌 방지 표시·모터 상태 기록·기록 검사와 결과 요약·양팔 설정·관절 이름 중계·정책 명령 관문·에피소드 자세 이동·모델 보관, `examples/`, `archive/`, `docs/`의 조사 자료와 기록 양식(`docs/templates/`)이다. 실제 `configs/sets.yaml`과 `configs/guard.yaml`, `configs/poses.yaml`, 정한 값의 `configs/dual_arm.yaml`, `docs/`의 과제 정의서·기준 사진·기록, `eval/`은 단계를 진행하며 만든다. `towel_canon/`은 7단계를 진행할 때 만든다. 무엇을 만들지는 `specs/`가, 남은 일은 `TODOs.md`가 정한다.
 
 데이터셋, 모델 가중치, 영상 원본은 저장소에 넣지 않는다.
 

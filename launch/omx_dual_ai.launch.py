@@ -25,6 +25,12 @@ reports valid joint states from every follower.
 
 mock_initial (mock hardware only) sets the joint positions a mock arm starts
 from, for tests: "left/follower/joint1=1.75,right/leader/joint1=-1.75".
+
+With exactly the sets left and right, the joint name relay (scripts/dual_relay.py)
+publishes both followers' joint states under per-arm names for the omx_dual
+robot type and, with the leaders, their commands as the recorded action. With
+leader:=false it relays the joint states only: the policy gate, started by
+./omx in the Cyclo Intelligence container, takes the policy targets.
 """
 import math
 import os
@@ -51,6 +57,8 @@ DEFAULT_SETS_FILE = os.path.join(REPO_ROOT, 'configs', 'sets.yaml')
 SET_NAME = re.compile(r'^[a-z][a-z0-9_]*$')
 REAL_PLUGIN = 'dynamixel_hardware_interface/DynamixelHardware'
 CONNECT_GUARD = os.path.join(REPO_ROOT, 'scripts', 'connect_guard.py')
+DUAL_RELAY = os.path.join(REPO_ROOT, 'scripts', 'dual_relay.py')
+DUAL_SETS = ('left', 'right')
 GUARD_PACKAGE = os.path.join(REPO_ROOT, 'omx_collision_guard')
 DEFAULT_GUARD_FILE = os.path.join(REPO_ROOT, 'configs', 'guard.yaml')
 BASE_JOINT = 'joint1'
@@ -581,6 +589,14 @@ def launch_setup(context):
         ]
     elif len(sets) > 1:
         actions.append(LogInfo(msg='[guard] collision guard off (mock hardware).'))
+
+    if sorted(sets) == sorted(DUAL_SETS):
+        actions.append(ExecuteProcess(
+            name='dual_relay',
+            cmd=['python3', DUAL_RELAY, '--mode', 'record' if leader else 'state',
+                 '--ros-args', '-r', '__node:=dual_relay'],
+            output='screen',
+        ))
 
     check_all = joint_check(
         BEFORE_START_POSE if leader else BEFORE_READY, 'all',

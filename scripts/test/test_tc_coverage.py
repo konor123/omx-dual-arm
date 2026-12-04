@@ -11,9 +11,7 @@ MENTION = re.compile(r'TC-[A-Z]{3}-\d{3}-\d{2}')
 NAME = re.compile(r'test_tc_([a-z]{3})_(\d{3})_(\d{2})')
 
 # U tests of the specs that are not written yet. Remove an entry when its test is added.
-PENDING = {
-    'TC-DUA-015-01',
-}
+PENDING = set()
 
 
 def spec_tests():

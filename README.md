@@ -59,7 +59,7 @@ cd omx-dual-arm
 
 프로그램을 끄면 팔로워에 힘이 풀린다. 먼저 팔로워 그리퍼를 테이블에 내려놓는다.
 
-웹 화면, 모터 상태 기록, 카메라, 팔 프로그램, Zenoh 순으로 끈다. 15초 안에 끝나지 않은 로봇 프로세스(팔 제어, 연결 가드, 충돌 방지, 카메라)가 있으면 그 이름을 보이고 종료 코드 1로 끝난다. 그때는 `./omx status`로 확인한다.
+정책 명령 관문, 웹 화면, 모터 상태 기록, 카메라, 팔 프로그램, Zenoh 순으로 끈다. 관문의 기록은 `data_dir` 아래 `gate/`로 복사된다. 15초 안에 끝나지 않은 로봇 프로세스(팔 제어, 연결 가드, 충돌 방지, 관절 이름 중계, 정책 명령 관문, 카메라)가 있으면 그 이름을 보이고 종료 코드 1로 끝난다. 그때는 `./omx status`로 확인한다.
 
 ## 관절 값 보기
 
@@ -129,6 +129,14 @@ cd omx-dual-arm
 
 `mode`는 `follow`(명령을 따름)나 `held`(세움), `has_state`는 유효한 관절 상태를 받고 있는지, `joint1_ok`는 최근 1번 관절이 ±90° 안인지(상태가 없으면 `null`), `last_state_time`은 마지막 유효한 상태의 ROS 시각(초)이다.
 
+충돌 방지는 판정이 날 때마다 `/collision_guard/events`에 JSON 한 건을 바로 낸다. 로그는 세트마다 1초에 한 줄로 묶이지만 사건은 묶이지 않는다.
+
+```json
+{"time": 1796371732.05, "arms": ["left"], "kind": "reject", "reason": "left finger would hit right forearm"}
+```
+
+`kind`는 `reject`(명령을 넘기지 않음), `hold`(그 자리에 세움), `stop`(두 팔 모두 멈춤. `arms`에 두 세트)이다. 거부하면서 세웠으면 두 건이 나온다.
+
 한 세트만 켜면 충돌 방지는 꺼진다. 꺼진 팔의 위치를 알 수 없어서다.
 
 ## 녹화, 학습, 추론
@@ -147,6 +155,33 @@ cd omx-dual-arm
 2. **학습**: `./omx stop`으로 끄고 [Training](https://docs.robotis.com/docs/systems/omx/imitation_learning/model_training)의 1번(그래픽 카드 확인), 3번(AI 프로그램 시작), 4번(학습)을 따른다.
 3. **추론**: `./omx start left --no-leader`로 팔로워만 켜고 [Inference](https://docs.robotis.com/docs/systems/omx/imitation_learning/model_inference)의 2번부터 따른다. 팔로워는 시작 자세로 가지 않고 있던 자세에서 힘만 들어간다. 새 모델은 실제 팔보다 먼저 3D Sim Deploy로 확인한다.
 
+### 두 팔을 한 정책으로 (omx_dual)
+
+세트 이름이 `left`, `right`이면 웹 화면에 두 팔을 한 로봇으로 묶은 `omx_dual`이 함께 등록된다. 상태와 행동은 각각 12개(왼팔 6개 다음 오른팔 6개)이고, 관절 이름은 `left_joint1` … `right_gripper_joint_1`이다. 관절 이름 중계(`scripts/dual_relay.py`)가 두 팔의 같은 이름을 팔별 이름으로 바꿔 `/omx_dual/<세트>/...`에 낸다.
+
+1. **녹화**: `./omx start`로 두 세트를 켜고 웹 화면에서 `omx_dual`을 고른다. 행동은 충돌 방지에 들어가기 전의 리더 목표, 상태는 팔로워의 실제 값이다. 충돌 방지 사건(`/collision_guard/events`)과 중계 전의 원본 토픽도 에피소드에 함께 기록된다.
+2. **추론**: `configs/dual_arm.example.yaml`을 `configs/dual_arm.yaml`로 복사해 값을 확인하고 `./omx start --no-leader`로 켠다. 정책 명령 관문(`scripts/policy_gate.py`)이 Cyclo 컨테이너에서 켜진다. 모델의 목표는 관문(두 팔 짝짓기, 관절 범위, 스텝당 이동량)과 충돌 방지를 거쳐서만 팔로워로 간다. 충돌 방지가 팔을 세우거나 두 팔을 멈추면, 모터 경보·상태 끊김이나 관절 상태·영상이 끊기면 관문이 두 팔을 멈추고 추론에 STOP을 보낸다. 다시 하려면 웹 화면에서 추론을 다시 시작한다. 정지가 확인되지 않으면 관문은 `./omx stop` 때까지 목표를 막는다.
+3. 추론을 시작하기 전에 `./omx pose start`로 두 팔을 시작 자세로 옮긴다. Cyclo의 시작 자세 맞추기(`initial_pose_sync`)는 쓰지 않는다.
+
+`configs/dual_arm.yaml`의 값은 모두 출발값이다. 가상 하드웨어 추론과 실제 팔의 첫 실행에서 정한다(SPEC-300 3절). 처음 실제 팔에서 모델을 돌릴 때는 스텝당 이동량을 줄인 채 시작한다.
+
+## 에피소드 자세
+
+```bash
+./omx pose start    # 또는 end, wait
+```
+
+`./omx start --no-leader`로 두 세트를 켠 뒤 쓴다. `configs/poses.yaml`의 자세(도 단위, 세트마다 6개 값)로 두 팔로워를 한 팔씩 옮긴다. 리더가 연결돼 있거나, 다른 프로그램이 팔로워 명령을 보내고 있거나, 정책이 팔을 움직이는 중이거나, 1번 관절 검사를 통과하지 못했거나, 충돌 방지가 준비되지 않았으면 어느 팔도 움직이지 않는다. 실제 팔이면 움직이기 전에 확인을 묻고, 60초 안에 Enter가 없으면 그만둔다(`-y`로 생략). 다른 `./omx pose`가 돌고 있으면 시작하지 않고, `./omx pose`를 Ctrl + C로 끊거나 `./omx stop`을 실행하면 컨테이너 안의 자세 명령도 끝난다. 첫 팔이 도착해야 둘째 팔을 옮기고, 충돌 방지가 거부하거나 시간 안에 도착하지 않으면 그 자리에서 멈추고 사유를 알린다. 속도와 도착 허용 오차는 `configs/dual_arm.yaml`의 `pose`다.
+
+```yaml
+poses:
+  start:
+    left: [0, -60, 60, 60, 0, 30]     # joint1 … joint5, gripper_joint_1 (도)
+    right: [0, -60, 60, 60, 0, 30]
+  end: ...
+  wait: ...
+```
+
 ## 명령
 
 | 명령 | 하는 일 |
@@ -160,6 +195,7 @@ cd omx-dual-arm
 | `./omx guard` | 팔이 꺼진 상태에서 팔로워의 위치와 두 팔 사이 간격을 보여 준다 |
 | `./omx monitor` | 모터 상태 기록을 지켜본다. 주기마다 한 줄을 보이고 경보와 기록 끊김을 크게 알린다 |
 | `./omx joints [세트...]` | 팔이 꺼진 상태에서 네 팔의 관절 값, 1번 관절 판정, 공급 전압을 읽기만 해서 보여 준다. `--once`는 한 번만 읽는다 |
+| `./omx pose <이름>` | 두 팔로워를 `configs/poses.yaml`의 자세로 한 팔씩 옮긴다. `--no-leader`로 켠 뒤 쓴다 |
 
 웹 화면 주소는 `http://localhost:7080`이다.
 
@@ -178,6 +214,17 @@ cd omx-dual-arm
 | 팔로워 TF 프레임 접두어 | `left_` |
 | 리더 TF 프레임 접두어 | `left_leader_` |
 | 웹 화면의 로봇 종류 | `omx_left` |
+
+두 세트 `left`, `right`를 함께 쓸 때의 이름이다.
+
+| 대상 | 이름 |
+|---|---|
+| 웹 화면의 로봇 종류 | `omx_dual` |
+| 팔별 이름의 관절 상태 (중계) | `/omx_dual/left/joint_states`, `/omx_dual/right/joint_states` |
+| 행동: 녹화 때 리더 목표(중계), 추론 때 정책 목표 | `/omx_dual/left/joint_trajectory`, `/omx_dual/right/joint_trajectory` |
+| 충돌 방지 사건 (JSON: `time`, `arms`, `kind` = `reject`·`hold`·`stop`, `reason`) | `/collision_guard/events` |
+| 정책 명령 관문 상태 (JSON: `active`, `stopping`, `blocked`, `trial`) | `/policy_gate/state` |
+| 추론 STOP 서비스 | `/policy/inference_command` |
 
 ## launch 인자
 

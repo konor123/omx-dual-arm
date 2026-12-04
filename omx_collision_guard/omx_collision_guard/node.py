@@ -7,6 +7,11 @@ leader, Cyclo Intelligence inference, or any other program) and are passed to
 ~/state (std_msgs/String) is JSON: gap_m, and per follower mode, has_state,
 joint1_ok and last_state_time (ROS time in seconds of the last valid joint
 state, or null).
+
+/collision_guard/events (std_msgs/String) carries one JSON event per verdict
+as it happens (events.py): a command not passed on (reject), a follower held
+where it stands (hold), all followers stopped (stop). The log is throttled;
+the events are not.
 """
 import argparse
 import json
@@ -23,6 +28,7 @@ from std_msgs.msg import String
 from trajectory_msgs.msg import JointTrajectory
 from trajectory_msgs.msg import JointTrajectoryPoint
 
+from . import events
 from .arbiter import Arbiter
 from .layout import load
 from .model import ARM_JOINTS
@@ -68,6 +74,7 @@ class CollisionGuard(Node):
             self.cancel[name] = self.create_client(
                 CancelGoal, f'/{name}/arm_controller/follow_joint_trajectory/_action/cancel_goal')
         self.gap_pub = self.create_publisher(Float64, '~/gap', 10)
+        self.event_pub = self.create_publisher(String, events.TOPIC, 100)
         self.state_pub = self.create_publisher(String, '~/state', 10)
         self.ticks = 0
         self.create_timer(MONITOR_PERIOD, self.on_monitor)
@@ -90,8 +97,18 @@ class CollisionGuard(Node):
             self.out[name].publish(msg)
         if verdict.hold is not None:
             self.hold(name, verdict.hold)
+        if not verdict.forward:
+            self.emit(lambda t: events.events_for_verdict(t, name, verdict))
         if verdict.message:
             self.log(not verdict.forward, verdict.message)
+
+    def emit(self, build):
+        """Publish the events build(ros_time) returns. A bad event never stops the guard."""
+        try:
+            for text in build(self.get_clock().now().nanoseconds * 1e-9):
+                self.event_pub.publish(String(data=text))
+        except Exception as error:  # noqa: BLE001
+            self.get_logger().error(f'event not published: {error}')
 
     def log(self, warning, text):
         if warning:
@@ -113,6 +130,7 @@ class CollisionGuard(Node):
                 self.hold(name, positions)
                 if self.cancel[name].service_is_ready():
                     self.cancel[name].call_async(CancelGoal.Request())
+            self.emit(lambda t: [events.event_for_stop(t, stop)])
             self.get_logger().error(f'STOP: {stop.message}. Holding all followers.')
         for warning, text in self.arbiter.messages(now):
             self.log(warning, text)
