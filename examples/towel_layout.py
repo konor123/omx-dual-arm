@@ -176,6 +176,35 @@ def reach_table():
         print(f'  joint 1 {j1:2d} deg  ' + '  '.join(cells))
 
 
+def pair_gap(lay, a, b, steps):
+    """Smallest gap between the two arms carrying fold 1 together (the right arm mirrors the left)."""
+    prefer = (60, 55, 50, 65, 45, 70, 40, 75, 35, 30, 80, 85, 90)
+    gaps = []
+    for x, y, z in lay.path(a, b, steps):
+        ql, qr = lay.pose(x, y, z, 'L', prefer), lay.pose(-x, y, z, 'R', prefer)
+        if ql is not None and qr is not None:
+            gaps.append(clearance(lay.arms['L'], np.array([ql]), lay.arms['R'], np.array([qr]))[0] * 1000)
+    return min(gaps) if gaps else None
+
+
+def wait_gaps(lay, wait):
+    """Gaps from the left arm's fold 2 sweep to the right arm waiting at three places: [(name, gap or None)]."""
+    g2, r2 = lay.fold2()
+    ym = g2[1]
+    sweep = [lay.pose(x, y, z, 'L', (60, 55, 50, 45, 40, 35, 30, 65, 70)) for x, y, z in lay.path(g2, r2, 30)]
+    sweep = np.array([q for q in sweep if q is not None])
+    waits = (('in front of its own base (y %.0f, z %.0f)' % tuple(wait), lay.S / 2, wait[0], wait[1]),
+             ('above its own side edge (z 120)', lay.W / 2 - lay.grasp, ym, 120.0),
+             ('on the mat at its side edge', lay.W / 2 - lay.grasp, ym, MAT_Z))
+    out = []
+    for name, x, y, z in waits:
+        w = lay.pose(x, y, z, 'R', (60, 55, 50, 65, 70, 45, 75, 80, 85, 90))
+        gap = None if w is None or not len(sweep) else \
+            clearance(lay.arms['L'], sweep, lay.arms['R'], np.array([w]))[0] * 1000
+        out.append((name, gap))
+    return out
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--spacing', type=float, default=300.0, help='distance between the two joint-1 axes')
@@ -203,16 +232,10 @@ def main():
     print(f'  grasp ({g1[0]:.0f}, {g1[1]:.0f}) reach {lay.reach(*g1, "L"):.0f}, pitch {span(lay.pitches(*g1, MAT_Z, "L"))}')
     print(f'  release ({r1[0]:.0f}, {r1[1]:.0f}) reach {lay.reach(*r1, "L"):.0f}, pitch {span(lay.pitches(*r1, MAT_Z, "L"))}')
     print(f'  hand travel {g1[1] - r1[1]:.0f}, every path point reachable {ok1}, one pitch for the whole path {span(pitch1)}')
-    prefer = (60, 55, 50, 65, 45, 70, 40, 75, 35, 30, 80, 85, 90)
-    gaps = []
-    for x, y, z in lay.path(g1, r1, 40):
-        ql, qr = lay.pose(x, y, z, 'L', prefer), lay.pose(-x, y, z, 'R', prefer)
-        if ql is not None and qr is not None:
-            gaps.append(clearance(lay.arms['L'], np.array([ql]), lay.arms['R'], np.array([qr]))[0] * 1000)
-    print(f'  gap between the two arms moving together: {min(gaps):.0f}' if gaps else '  gap: no common pose')
+    gap = pair_gap(lay, g1, r1, 40)
+    print(f'  gap between the two arms moving together: {gap:.0f}' if gap is not None else '  gap: no common pose')
 
     g2, r2 = lay.fold2()
-    ym = g2[1]
     ok2, pitch2 = lay.path_pitches(g2, r2, 30, 'L')
     print('Fold 2 (left arm shown, right arm mirrors)')
     print(f'  grasp ({g2[0]:.0f}, {g2[1]:.0f}) reach {lay.reach(*g2, "L"):.0f}, pitch {span(lay.pitches(*g2, MAT_Z, "L"))}')
@@ -220,17 +243,8 @@ def main():
     print(f'  hand travel {r2[0] - g2[0]:.0f}, every path point reachable {ok2}, one pitch for the whole path {span(pitch2)}')
     j1 = [lay.joint1(x, y, 'L') for x, y, _ in lay.path(g2, r2, 30)]
     print(f'  joint 1 turns {min(j1):.0f} to {max(j1):.0f} deg')
-    sweep = [lay.pose(x, y, z, 'L', (60, 55, 50, 45, 40, 35, 30, 65, 70)) for x, y, z in lay.path(g2, r2, 30)]
-    sweep = np.array([q for q in sweep if q is not None])
-    waits = (('in front of its own base (y %.0f, z %.0f)' % tuple(a.wait), a.spacing / 2, a.wait[0], a.wait[1]),
-             ('above its own side edge (z 120)', a.width / 2 - a.grasp, ym, 120.0),
-             ('on the mat at its side edge', a.width / 2 - a.grasp, ym, MAT_Z))
-    for name, x, y, z in waits:
-        w = lay.pose(x, y, z, 'R', (60, 55, 50, 65, 70, 45, 75, 80, 85, 90))
-        if w is None or not len(sweep):
-            print(f'  gap to the right arm waiting {name}: no pose')
-            continue
-        print(f'  gap to the right arm waiting {name}: {clearance(lay.arms["L"], sweep, lay.arms["R"], np.array([w]))[0] * 1000:.0f}')
+    for name, gap in wait_gaps(lay, a.wait):
+        print(f'  gap to the right arm waiting {name}: ' + ('no pose' if gap is None else f'{gap:.0f}'))
 
     print('Static load, % of stall torque at 12 V [joint 2, 3, 4]: empty / 50 g / 100 g held by one arm')
     far = min(pitch1, key=lambda p: abs(p - 45)) if pitch1 else 45
