@@ -95,9 +95,9 @@ def base_gap(q):
 
 class Layout:
 
-    def __init__(self, spacing, width, depth, near_y, inset, grasp):
+    def __init__(self, spacing, width, depth, near_y, inset, grasp, pitches=PITCHES):
         self.S, self.W, self.D, self.yn = spacing, width, depth, near_y
-        self.inset, self.grasp = inset, grasp
+        self.inset, self.grasp, self.P = inset, grasp, list(pitches)
         self.arms = {'L': Arm('l', (-spacing / 2000, 0, 0), 90), 'R': Arm('r', (spacing / 2000, 0, 0), 90)}
 
     def local(self, x, y, side):
@@ -107,13 +107,27 @@ class Layout:
     def reach(self, x, y, side):
         return math.hypot(*self.local(x, y, side))
 
+    def joint1(self, x, y, side):
+        f, l = self.local(x, y, side)
+        return abs(math.degrees(math.atan2(l, f)))
+
+    def fold1(self):
+        """Grasp and release of the left arm in fold 1 (the right arm mirrors)."""
+        x = -self.W / 2 + self.inset
+        return (x, self.yn + self.D - self.grasp), (x, self.yn + self.grasp)
+
+    def fold2(self):
+        """Grasp and release of the left arm in fold 2, on the middle line of the half-folded towel."""
+        y = self.yn + self.D / 4
+        return (-self.W / 2 + self.grasp, y), (-self.W / 2 + 2 * self.W / 3 - self.grasp, y)
+
     def q_at(self, x, y, z, pitch, side):
         f, l = self.local(x, y, side)
         sol = ik(math.hypot(f, l) / 1000, z / 1000, math.radians(pitch))
         return None if not sol else [math.atan2(l, f), *sol[0], 0.0, 0.0]
 
     def pitches(self, x, y, z, side):
-        return [p for p in PITCHES if (q := self.q_at(x, y, z, p, side)) is not None and base_gap(q) >= 0]
+        return [p for p in self.P if (q := self.q_at(x, y, z, p, side)) is not None and base_gap(q) >= 0]
 
     def pose(self, x, y, z, side, prefer):
         for p in prefer:
@@ -129,7 +143,7 @@ class Layout:
             yield a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u, MAT_Z + lift * math.sin(math.pi * u)
 
     def path_pitches(self, a, b, steps, side):
-        common, reachable = set(PITCHES), True
+        common, reachable = set(self.P), True
         for x, y, z in self.path(a, b, steps):
             ps = set(self.pitches(x, y, z, side))
             reachable &= bool(ps)
@@ -138,7 +152,14 @@ class Layout:
 
 
 def span(ps):
-    return f'{ps[0]}-{ps[-1]} deg' if ps else 'none'
+    return f'{ps[0]:g}-{ps[-1]:g} deg' if ps else 'none'
+
+
+def pitch_list(step):
+    n = round(90 / step)
+    if step <= 0 or abs(n * step - 90) > 1e-9:
+        raise SystemExit('--step must divide 90')
+    return [round(i * step, 6) for i in range(n + 1)]
 
 
 def reach_table():
@@ -165,18 +186,18 @@ def main():
     parser.add_argument('--grasp', type=float, default=15.0, help='grasp depth inside the edge')
     parser.add_argument('--wait', type=float, nargs=2, default=(150.0, 120.0), metavar=('Y', 'Z'),
                         help='fingertip of the waiting arm in front of its own base')
+    parser.add_argument('--step', type=float, default=5.0, help='gripper pitch step in degrees (must divide 90)')
     parser.add_argument('--no-table', action='store_true', help='skip the reach table')
     a = parser.parse_args()
 
-    lay = Layout(a.spacing, a.width, a.depth, a.near_y, a.inset, a.grasp)
+    lay = Layout(a.spacing, a.width, a.depth, a.near_y, a.inset, a.grasp, pitch_list(a.step))
     far_y = a.near_y + a.depth
     print(f'Spacing {a.spacing:.0f}, towel {a.width:.0f} x {a.depth:.0f}, near edge y {a.near_y:.0f}, '
           f'far edge y {far_y:.0f}, grasp inset {a.inset:.0f} from the corner and {a.grasp:.0f} inside the edge')
     if not a.no_table:
         reach_table()
 
-    x1 = -a.width / 2 + a.inset
-    g1, r1 = (x1, far_y - a.grasp), (x1, a.near_y + a.grasp)
+    g1, r1 = lay.fold1()
     ok1, pitch1 = lay.path_pitches(g1, r1, 40, 'L')
     print('Fold 1 (both arms, left arm shown)')
     print(f'  grasp ({g1[0]:.0f}, {g1[1]:.0f}) reach {lay.reach(*g1, "L"):.0f}, pitch {span(lay.pitches(*g1, MAT_Z, "L"))}')
@@ -190,14 +211,14 @@ def main():
             gaps.append(clearance(lay.arms['L'], np.array([ql]), lay.arms['R'], np.array([qr]))[0] * 1000)
     print(f'  gap between the two arms moving together: {min(gaps):.0f}' if gaps else '  gap: no common pose')
 
-    ym = a.near_y + a.depth / 4
-    g2, r2 = (-a.width / 2 + a.grasp, ym), (-a.width / 2 + 2 * a.width / 3 - a.grasp, ym)
+    g2, r2 = lay.fold2()
+    ym = g2[1]
     ok2, pitch2 = lay.path_pitches(g2, r2, 30, 'L')
     print('Fold 2 (left arm shown, right arm mirrors)')
     print(f'  grasp ({g2[0]:.0f}, {g2[1]:.0f}) reach {lay.reach(*g2, "L"):.0f}, pitch {span(lay.pitches(*g2, MAT_Z, "L"))}')
     print(f'  release ({r2[0]:.0f}, {r2[1]:.0f}) reach {lay.reach(*r2, "L"):.0f}, pitch {span(lay.pitches(*r2, MAT_Z, "L"))}')
     print(f'  hand travel {r2[0] - g2[0]:.0f}, every path point reachable {ok2}, one pitch for the whole path {span(pitch2)}')
-    j1 = [abs(math.degrees(math.atan2(*reversed(lay.local(x, y, 'L'))))) for x, y, _ in lay.path(g2, r2, 30)]
+    j1 = [lay.joint1(x, y, 'L') for x, y, _ in lay.path(g2, r2, 30)]
     print(f'  joint 1 turns {min(j1):.0f} to {max(j1):.0f} deg')
     sweep = [lay.pose(x, y, z, 'L', (60, 55, 50, 45, 40, 35, 30, 65, 70)) for x, y, z in lay.path(g2, r2, 30)]
     sweep = np.array([q for q in sweep if q is not None])
@@ -212,15 +233,16 @@ def main():
         print(f'  gap to the right arm waiting {name}: {clearance(lay.arms["L"], sweep, lay.arms["R"], np.array([w]))[0] * 1000:.0f}')
 
     print('Static load, % of stall torque at 12 V [joint 2, 3, 4]: empty / 50 g / 100 g held by one arm')
-    for name, (x, y, p) in (('fold 1 grasp at the far edge', (*g1, 45)),
+    far = min(pitch1, key=lambda p: abs(p - 45)) if pitch1 else 45
+    for name, (x, y, p) in (('fold 1 grasp at the far edge', (*g1, far)),
                             ('fold 1 release', (*r1, 60)),
                             ('fold 2 release', (*r2, 45))):
         q = lay.q_at(x, y, MAT_Z, p, 'L')
         if q is None:
-            print(f'  {name} (pitch {p}): no pose')
+            print(f'  {name} (pitch {p:g}): no pose')
             continue
         loads = [np.round(100 * np.abs(torques(*q[1:4], kg)) / STALL).astype(int).tolist() for kg in (0.0, 0.05, 0.1)]
-        print(f'  {name} (reach {lay.reach(x, y, "L"):.0f}, pitch {p}): ' + ' / '.join(str(v) for v in loads))
+        print(f'  {name} (reach {lay.reach(x, y, "L"):.0f}, pitch {p:g}): ' + ' / '.join(str(v) for v in loads))
 
 
 if __name__ == '__main__':
