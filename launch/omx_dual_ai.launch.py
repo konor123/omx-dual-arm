@@ -12,10 +12,21 @@ one after another, and the leader is connected to the follower only once its
 pose is close to the follower pose.
 With leader:=false only the followers start, as upstream omx_f_follower_ai.launch.py does.
 
-With two or more sets and configs/guard.yaml, the collision guard
-(omx_collision_guard) sits between /<set>/leader/joint_trajectory and each
-follower, and checks every start pose path before it runs.
+With two or more sets the collision guard (omx_collision_guard) sits between
+/<set>/leader/joint_trajectory and each follower, and checks every start pose
+path before it runs. It needs configs/guard.yaml. guard:=false and guard:=auto
+are taken only with mock hardware.
+
+joint1 of the arms is checked at three points: before any follower moves by
+itself (all followers, before every start pose), before a leader is connected
+(that leader and its follower) and, with leader:=false, before the followers
+are reported ready. With the guard, each point also waits until the guard
+reports valid joint states from every follower.
+
+mock_initial (mock hardware only) sets the joint positions a mock arm starts
+from, for tests: "left/follower/joint1=1.75,right/leader/joint1=-1.75".
 """
+import math
 import os
 import re
 import sys
@@ -28,6 +39,7 @@ from launch.actions import LogInfo
 from launch.actions import OpaqueFunction
 from launch.actions import RegisterEventHandler
 from launch.event_handlers import OnProcessExit
+from launch.event_handlers import OnShutdown
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
@@ -43,9 +55,13 @@ GUARD_PACKAGE = os.path.join(REPO_ROOT, 'omx_collision_guard')
 DEFAULT_GUARD_FILE = os.path.join(REPO_ROOT, 'configs', 'guard.yaml')
 BASE_JOINT = 'joint1'
 ARM_JOINTS = ['joint1', 'joint2', 'joint3', 'joint4', 'joint5']
+ALL_JOINTS = ARM_JOINTS + ['gripper_joint_1']
+STATE_WAIT = 30.0     # s the joint1 checks wait for joint states and the guard
+# Check points, as in omx_collision_guard.joint1
+BEFORE_START_POSE, BEFORE_LEADER, BEFORE_READY = 1, 2, 3
 
 
-def load_sets(sets_file, selection, use_mock, need_leader=True):
+def load_sets(sets_file, selection):
     """Return {name: {leader_port, follower_port}} for the sets to start."""
     if not os.path.isfile(sets_file):
         raise RuntimeError(
@@ -77,31 +93,70 @@ def load_sets(sets_file, selection, use_mock, need_leader=True):
         raise RuntimeError(
             f'sets:={selection} does not match the sets in {sets_file}: {list(sets)}'
         )
-    if not use_mock:
-        for name in names:
-            for key in (('leader_port', 'follower_port') if need_leader else ('follower_port',)):
-                if not os.path.exists(sets[name][key]):
-                    raise RuntimeError(
-                        f'Set "{name}" {key} {sets[name][key]} does not exist. '
-                        'Check the USB cable and the follower 12 V power.'
-                    )
     return {name: sets[name] for name in names}
 
 
-def robot_description(model, port_name, use_mock):
-    """Render the upstream URDF of one arm (model is omx_f or omx_l)."""
+def check_devices(sets, need_leader):
+    for name, entry in sets.items():
+        for key in (('leader_port', 'follower_port') if need_leader else ('follower_port',)):
+            if not os.path.exists(entry[key]):
+                raise RuntimeError(
+                    f'Set "{name}" {key} {entry[key]} does not exist. '
+                    'Check the USB cable and the follower 12 V power.'
+                )
+
+
+def parse_mock_initial(text, names):
+    """{(set, 'leader' or 'follower'): {joint: rad}} from the mock_initial argument."""
+    initial = {}
+    for item in [i.strip() for i in text.split(',') if i.strip()]:
+        try:
+            where, value = item.split('=')
+            set_name, role, joint = where.strip().split('/')
+            number = float(value)
+        except ValueError:
+            raise RuntimeError(
+                f'mock_initial item "{item}" must be <set>/<leader|follower>/<joint>=<rad>.') from None
+        if set_name not in names or role not in ('leader', 'follower') or joint not in ALL_JOINTS:
+            raise RuntimeError(f'mock_initial item "{item}" names an unknown set, arm or joint.')
+        if not math.isfinite(number):
+            raise RuntimeError(f'mock_initial item "{item}": mock hardware takes finite numbers only.')
+        initial.setdefault((set_name, role), {})[joint] = number
+    return initial
+
+
+def robot_description(model, port_name, use_mock, initial=None):
+    """Render the upstream URDF of one arm (model is omx_f or omx_l).
+
+    initial ({joint: rad}) sets where mock joints start.
+    """
     path = os.path.join(
         get_package_share_directory('open_manipulator_description'),
         'urdf', model, f'{model}.urdf.xacro',
     )
-    urdf = xacro.process_file(path, mappings={
+    doc = xacro.process_file(path, mappings={
         'prefix': '',
         'use_sim': 'false',
         'use_mock_hardware': 'true' if use_mock else 'false',
         'mock_sensor_commands': 'false',
         'ros2_control_type': model,
         'port_name': port_name,
-    }).toxml()
+    })
+    for joint, value in (initial or {}).items():
+        found = [
+            interface
+            for control in doc.getElementsByTagName('ros2_control')
+            for element in control.getElementsByTagName('joint')
+            if element.getAttribute('name') == joint
+            for interface in element.getElementsByTagName('state_interface')
+            if interface.getAttribute('name') == 'position']
+        if len(found) != 1:
+            raise RuntimeError(f'{model}: no position state interface for {joint}.')
+        param = doc.createElement('param')
+        param.setAttribute('name', 'initial_value')
+        param.appendChild(doc.createTextNode(repr(value)))
+        found[0].appendChild(param)
+    urdf = doc.toxml()
     if use_mock and REAL_PLUGIN in urdf:
         raise RuntimeError(f'{model}: mock hardware requested but {REAL_PLUGIN} is selected.')
     return ParameterValue(urdf, value_type=str)
@@ -126,32 +181,57 @@ def start_pose_parameters(name, move_base):
 
 
 class StartSequence:
-    """Runs the start poses of the sets one at a time, in the order given.
+    """Starts the followers' start poses once every follower is up and checked.
 
-    Two followers that unfold together can meet in front of their bases, so a
-    set moves only after the set before it has finished. Once a set fails, the
-    sets after it do not move.
+    Nothing moves until the controllers of every follower are up and the
+    joint1 check of all followers has passed (with the guard, also its
+    readiness). Then the start poses run one set at a time, in the order
+    given: two followers that unfold together can meet in front of their
+    bases. Once a set fails, the sets after it do not move.
+
+    With leader:=false there are no start poses: the same check runs and the
+    followers are reported ready only when it passes.
     """
 
-    def __init__(self, names):
+    def __init__(self, names, leader, check):
         self.names = list(names)
+        self.leader = leader
+        self.check = check        # actions that start the check of all followers
         self.ready = {}
         self.begin = {}
         self.turn = 0
         self.running = False
         self.failed = None
+        self.checked = False
 
     def follower_ready(self, name, ok):
         self.ready[name] = ok
         if not ok and self.failed is None:
             self.failed = name
-        actions = self._advance()
-        if ok and self.turn < len(self.names) and self.names[self.turn] != name and \
-                self.names.index(name) > self.turn:
-            actions.append(LogInfo(msg=(
-                f'[{name}] follower ready. Waiting for {self.names[self.turn]} '
-                'to finish its start pose.')))
-        return actions
+        if len(self.ready) < len(self.names):
+            if ok:
+                return [LogInfo(msg=f'[{name}] follower up. Waiting for the other followers.')]
+            return []
+        if self.failed is not None:
+            return [
+                LogInfo(msg=(
+                    f'[{n}] start pose not run because {self.failed} did not get ready. '
+                    'Leader not started.'))
+                for n in self.names if n != self.failed and self.ready[n]]
+        return [LogInfo(msg='[all] followers up. Checking joint1 of every follower.')] + self.check
+
+    def checked_all(self, ok):
+        if not ok:
+            self.failed = 'the joint1 check'
+            if self.leader:
+                return [LogInfo(msg=(
+                    '[all] start check did not pass before the start pose. '
+                    'No start pose sent. Leader not started.'))]
+            return [LogInfo(msg='[all] start check did not pass. Followers not reported ready.')]
+        self.checked = True
+        if not self.leader:
+            return [LogInfo(msg=f'[{n}] follower ready. Leader not started.') for n in self.names]
+        return self._advance()
 
     def finished(self, name, ok):
         self.running = False
@@ -162,22 +242,34 @@ class StartSequence:
 
     def _advance(self):
         actions = []
-        while not self.running and self.turn < len(self.names):
+        while self.checked and not self.running and self.turn < len(self.names):
             name = self.names[self.turn]
-            if name not in self.ready:
-                break
-            if self.failed is not None and self.failed != name:
+            if self.failed is not None:
                 actions.append(LogInfo(msg=(
                     f'[{name}] start pose not run because {self.failed} did not get ready. '
                     'Leader not started.')))
                 self.turn += 1
                 continue
-            if not self.ready[name]:
-                self.turn += 1
-                continue
             self.running = True
             actions += self.begin[name]()
         return actions
+
+
+def joint_check(point, scope, arms, options):
+    """Process that checks joint1 of arms [(set, role)] at one start point."""
+    cmd = [
+        'python3', '-m', 'omx_collision_guard.startup_check',
+        '--point', str(point), '--scope', scope,
+        '--timeout', str(STATE_WAIT),
+    ]
+    for set_name, role in arms:
+        topic = f'/{set_name}/joint_states' if role == 'follower' else f'/{set_name}/leader/joint_states'
+        cmd += ['--arm', f'{set_name}:{role}:{topic}']
+    if options['guard']:
+        cmd += ['--guard-sets', ','.join(options['set_names'])]
+    cmd += ['--ros-args', '-r', f'__node:={scope}_joint_check']
+    return ExecuteProcess(
+        name=f'{scope}_joint_check', cmd=cmd, additional_env=guard_env(), output='screen')
 
 
 def one_set(name, ports, use_mock, options, sequence):
@@ -188,7 +280,8 @@ def one_set(name, ports, use_mock, options, sequence):
     leader_ns = f'{name}/leader'
     guard = options['guard']
 
-    follower_urdf = robot_description('omx_f', ports['follower_port'], use_mock)
+    follower_urdf = robot_description(
+        'omx_f', ports['follower_port'], use_mock, options['mock_initial'].get((name, 'follower')))
     # With the guard, arm_controller keeps its own input topic and the guard
     # publishes the checked commands there.
     follower_remap = [] if guard else [(
@@ -250,7 +343,8 @@ def one_set(name, ports, use_mock, options, sequence):
             output='screen',
         )
 
-    leader_urdf = robot_description('omx_l', ports['leader_port'], use_mock)
+    leader_urdf = robot_description(
+        'omx_l', ports['leader_port'], use_mock, options['mock_initial'].get((name, 'leader')))
     leader_control = Node(
         package='controller_manager',
         executable='ros2_control_node',
@@ -282,6 +376,7 @@ def one_set(name, ports, use_mock, options, sequence):
         ],
         output='screen',
     )
+    leader_check = joint_check(BEFORE_LEADER, name, [(name, 'leader'), (name, 'follower')], options)
     connect_spawner = Node(
         package='controller_manager',
         executable='spawner',
@@ -328,9 +423,7 @@ def one_set(name, ports, use_mock, options, sequence):
     def after_follower_spawner(event, context):
         if event.returncode != 0:
             failed = [LogInfo(msg=f'[{name}] follower controllers failed. Start pose skipped.')]
-            return failed + (sequence.follower_ready(name, False) if options['leader'] else [])
-        if not options['leader']:
-            return [LogInfo(msg=f'[{name}] follower ready. Leader not started.')]
+            return failed + sequence.follower_ready(name, False)
         return sequence.follower_ready(name, True)
 
     def after_start_check(event, context):
@@ -370,6 +463,16 @@ def one_set(name, ports, use_mock, options, sequence):
         if event.returncode != 0:
             return [LogInfo(msg=f'[{name}] leader and follower did not match. Not connected.')]
         return [
+            LogInfo(msg=f'[{name}] leader matches the follower. Checking joint1 before connecting.'),
+            leader_check,
+        ]
+
+    def after_leader_check(event, context):
+        if event.returncode != 0:
+            return [LogInfo(msg=(
+                f'[{name}] start check did not pass before connecting the leader. '
+                'Leader not connected. Support the follower by hand and run ./omx stop.'))]
+        return [
             LogInfo(msg=f'[{name}] connecting the leader to the follower.'),
             connect_spawner,
         ]
@@ -387,6 +490,8 @@ def one_set(name, ports, use_mock, options, sequence):
             target_action=leader_spawner, on_exit=after_leader_spawner)),
         RegisterEventHandler(OnProcessExit(
             target_action=connect_guard, on_exit=after_connect_guard)),
+        RegisterEventHandler(OnProcessExit(
+            target_action=leader_check, on_exit=after_leader_check)),
     ]
     if start_check is not None:
         actions.append(RegisterEventHandler(OnProcessExit(
@@ -400,8 +505,6 @@ def launch_setup(context):
     sets = load_sets(
         LaunchConfiguration('sets_file').perform(context),
         LaunchConfiguration('sets').perform(context).replace(' ', ''),
-        use_mock,
-        need_leader=leader,
     )
     options = {
         'leader': leader,
@@ -411,10 +514,25 @@ def launch_setup(context):
         'set_names': list(sets),
         'guard_file': LaunchConfiguration('guard_file').perform(context),
     }
-    options['guard'] = use_guard(
-        LaunchConfiguration('guard').perform(context).lower(), options['guard_file'], list(sets))
+    # The guard settings are checked before any device is looked for or any node starts.
+    mode = LaunchConfiguration('guard').perform(context).lower()
+    if mode not in ('auto', 'true', 'false'):
+        raise RuntimeError(f'guard:={mode} must be true (or, with mock hardware, auto or false).')
+    if mode != 'true' and not use_mock:
+        raise RuntimeError(
+            f'guard:={mode} is taken only with mock hardware. With the arms the collision '
+            'guard always runs when two or more sets start.')
+    options['guard'] = use_guard(mode, options['guard_file'], list(sets))
+    initial = LaunchConfiguration('mock_initial').perform(context).strip()
+    if initial and not use_mock:
+        raise RuntimeError('mock_initial is taken only with mock hardware.')
+    options['mock_initial'] = parse_mock_initial(initial, list(sets))
+    if not use_mock:
+        check_devices(sets, leader)
 
-    actions = []
+    state = {'shutting_down': False}
+    actions = [RegisterEventHandler(OnShutdown(
+        on_shutdown=lambda event, context: state.update(shutting_down=True)))]
     if options['guard']:
         guard = ExecuteProcess(
             name='collision_guard',
@@ -428,17 +546,49 @@ def launch_setup(context):
             additional_env=guard_env(),
             output='screen',
         )
+        halt = ExecuteProcess(
+            name='stop_followers',
+            cmd=[
+                'python3', '-m', 'omx_collision_guard.halt',
+                '--sets', ','.join(sets),
+                '--ros-args', '-r', '__node:=stop_followers',
+            ],
+            additional_env=guard_env(),
+            output='screen',
+        )
+
+        def after_guard(event, context):
+            if state['shutting_down']:
+                return []
+            return [
+                LogInfo(msg=(
+                    '[guard] Collision guard exited. Followers no longer take commands. '
+                    'Stopping the followers.')),
+                halt,
+            ]
+
+        def after_halt(event, context):
+            if event.returncode == 0:
+                return [LogInfo(msg='[guard] stop confirmed. The followers hold their pose.')]
+            return [LogInfo(msg=(
+                '[guard] stop not confirmed. Support the followers by hand and run ./omx stop.'))]
+
         actions += [
             LogInfo(msg=f'[guard] collision guard on for {", ".join(sets)}.'),
             guard,
-            RegisterEventHandler(OnProcessExit(
-                target_action=guard,
-                on_exit=lambda event, context: [LogInfo(msg=(
-                    '[guard] Collision guard exited. Followers no longer take commands.'))])),
+            RegisterEventHandler(OnProcessExit(target_action=guard, on_exit=after_guard)),
+            RegisterEventHandler(OnProcessExit(target_action=halt, on_exit=after_halt)),
         ]
     elif len(sets) > 1:
-        actions.append(LogInfo(msg='[guard] collision guard off.'))
-    sequence = StartSequence(sets)
+        actions.append(LogInfo(msg='[guard] collision guard off (mock hardware).'))
+
+    check_all = joint_check(
+        BEFORE_START_POSE if leader else BEFORE_READY, 'all',
+        [(name, 'follower') for name in sets], options)
+    sequence = StartSequence(sets, leader, [check_all])
+    actions.append(RegisterEventHandler(OnProcessExit(
+        target_action=check_all,
+        on_exit=lambda event, context: sequence.checked_all(event.returncode == 0))))
     for name, ports in sets.items():
         actions += one_set(name, ports, use_mock, options, sequence)
     return actions
@@ -451,8 +601,6 @@ def guard_env():
 
 def use_guard(mode, guard_file, names):
     """Whether to run the collision guard. Raises when guard.yaml does not fit the sets."""
-    if mode not in ('auto', 'true', 'false'):
-        raise RuntimeError(f'guard:={mode} must be auto, true or false.')
     if mode == 'false' or len(names) < 2:
         return False
     if not os.path.isfile(guard_file):
@@ -510,15 +658,22 @@ def generate_launch_description():
         ),
         DeclareLaunchArgument(
             'guard',
-            default_value='auto',
+            default_value='true',
             description=(
-                'Collision guard between the followers. auto runs it when two or more sets '
-                'start and guard_file exists.'),
+                'Collision guard between the followers, needed when two or more sets start. '
+                'With mock hardware only: false turns it off, auto runs it when guard_file exists.'),
         ),
         DeclareLaunchArgument(
             'guard_file',
             default_value=DEFAULT_GUARD_FILE,
             description='YAML file with where each follower stands and what it holds.',
+        ),
+        DeclareLaunchArgument(
+            'mock_initial',
+            default_value='',
+            description=(
+                'Mock hardware only, for tests: where mock joints start, as '
+                '"<set>/<leader|follower>/<joint>=<rad>,...".'),
         ),
         OpaqueFunction(function=launch_setup),
     ])

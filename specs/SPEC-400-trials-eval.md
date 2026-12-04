@@ -1,6 +1,6 @@
 # SPEC-400 trials-eval
 
-- 버전: v0.1
+- 버전: v0.2
 - 근거: PLAN.md 1절, 2절, 3.3·3.5절, 1단계 11번, 2단계, 3단계 7·9번과 완료 기준, 4단계, 5단계, 5절, 6단계
 - REQ 영역: REC
 
@@ -9,6 +9,7 @@
 | 버전 | 날짜 | 내용 |
 |---|---|---|
 | v0.1 | 2026-12-04 | 과제 정의서, 2단계 측정·모터 기록, 3\~5단계 평가·시연·모델 기록, 판정 규칙, 결과 요약 |
+| v0.2 | 2026-12-04 | `docs/templates/` 양식 추가(검사 대상 제외), `note` 빈 칸 허용 및 세부 검증 일관성(모터 시작·끝 시각 쌍, `reject_only_demos` 상한, `not_reached` 어긋남 `na`, `summary --models` 옵션) 명확화 |
 
 ## 1. 목적·범위
 
@@ -27,6 +28,7 @@
 | 시연 누적 기록 | `docs/demo_log.csv` | 넣음 | 3·4단계 녹화 묶음별 시연 수, 버린 수, 시간, 누적 기록 |
 | 모델 목록 | `eval/models.csv` | 넣음 | 3·4단계 라운드별 모델, 학습 시연 수, 저장 위치, 평가 파일 |
 | 평가 기록 | `eval/<stage>-<task>-r<round>-<condition>-<YYYY-MM-DD>.csv` | 넣음 | 3·4·5단계 정책 평가의 시도별 기록 |
+| 기록 양식 | `docs/templates/*.csv` | 넣음 | `towel_trials.csv`, `towel_trials_motors.csv`, `demo_log.csv`, `models.csv`, `eval.csv`의 머리줄만 둔 복사 용 양식. 기록 파일이 아니므로 `validate`와 `TC-SYS-010-01`의 저장소 기록 CSV 검사 대상에서 뺀다 |
 | 영상·사진 원본 | `data_dir` 아래 | 넣지 않음 | 위·옆·발표용 카메라 영상 원본, 시도 끝 위 카메라 사진(기록에는 `data_dir` 기준 상대 경로만 적음) |
 | 검증·요약 출력 | `scripts/eval_summary.py` 표준 출력·종료 코드 | — | 형식 검증 오류 보고(종료 코드 1) 또는 조건·버전별 요약 표 |
 
@@ -97,7 +99,7 @@
 | `max_current_ma` | mA | 0 이상 실수, 빈 칸, `na` | 그 시도의 팔로워 XL330 관측 최대 전류 크기 |
 | `error` | — | `none`, `hw_error`, `comm_error`, `overheat`, `guard_stop`, `mat_snag`, `arm_contact`, `towel_jam`, `other` | 오류 종류(없으면 `none`) |
 | `video_file` | — | `data_dir` 기준 상대 경로, 빈 칸, `na` | 영상 파일 경로 |
-| `note` | — | 문자열 | 메모(3단 접기 비틀림, 잡은 점 바깥 자락 말림, 잡는 깊이 15/30 mm, 던지는 방식 등) |
+| `note` | — | 문자열, 빈 칸 | 메모(3단 접기 비틀림, 잡은 점 바깥 자락 말림, 잡는 깊이 15/30 mm, 던지는 방식 등) |
 
 - REQ-REC-004: 2단계 [구동] 시도의 관절별 모터 상태 요약은 `docs/towel_trials_motors.csv`에 기록한다(`SPEC-200 REQ-MON-010` 출력과 일치). 한 시도에서 켠 팔의 관절마다 한 줄을 적는다.
 
@@ -158,7 +160,7 @@
 | `video_side` | — | `data_dir` 기준 상대 경로, 빈 칸 | 옆 카메라 영상 파일 |
 | `end_photo_top` | — | `data_dir` 기준 상대 경로, 빈 칸 | 시도 끝 위 카메라 사진(5단계 1번 필수, 3·4단계 선택) |
 | `train_excluded` | — | `1` | 평가에 쓴 시도는 학습 데이터에 넣지 않는다는 표시 |
-| `note` | — | 문자열 | 메모 |
+| `note` | — | 문자열, 빈 칸 | 메모 |
 
 `fail_category`의 허용 값은 `none`과 다음 12개 실패 분류다(PLAN.md 4단계 3번, 1절).
 
@@ -199,7 +201,7 @@
 | `cum_time_s` | s | 0 이상 실수 | 같은 `task`의 누적 시연 시간(이전 같은 `task` 행의 `cum_time_s` + `session_s`) |
 | `reject_only_demos` | — | 0 이상 정수, 빈 칸 | `saved_demos` 가운데 충돌 방지 사건이 거부뿐이었던 시연 수(`SPEC-300 REQ-DUA-014`). 사건 기록을 확보하지 못했으면 빈 칸 |
 | `dataset_name` | — | 문자열 | 데이터셋 이름 |
-| `note` | — | 문자열 | 메모(집중 보완 구간, 수건 3장 번갈아 사용, 3단계 시간당 시연 수 등) |
+| `note` | — | 문자열, 빈 칸 | 메모(집중 보완 구간, 수건 3장 번갈아 사용, 3단계 시간당 시연 수 등) |
 
 ### 4.5 모델 목록
 
@@ -221,7 +223,7 @@
 | `dataset_name` | — | 문자열 | 학습에 쓴 데이터셋 이름 |
 | `hub_repo` | — | `<owner>/<repo>`, `local_only`, 빈 칸 | Hugging Face Hub 저장소 이름만(URL·토큰·절대 경로 금지) |
 | `eval_file` | — | 저장소 상대 경로, 빈 칸 | 연결된 기본 조건 평가 결과 CSV 경로 |
-| `note` | — | 문자열 | 메모(batch·chunk 크기, 검증 분할, 3단계 1,000 step당 시간·GPU/RAM 사용량 등) |
+| `note` | — | 문자열, 빈 칸 | 메모(batch·chunk 크기, 검증 분할, 3단계 1,000 step당 시간·GPU/RAM 사용량 등) |
 
 ### 4.6 판정 규칙
 
@@ -249,9 +251,9 @@
 
 - REQ-REC-016: `scripts/eval_summary.py`는 다음 두 하위 명령을 제공한다.
   - `python3 scripts/eval_summary.py validate <CSV 파일...> [--kind <종류>] [--trials <경로>] [--models <경로>]`: 헤더 또는 `--kind` 옵션으로 CSV 종류를 판별해 `SPEC-000 REQ-SYS-009`·`REQ-SYS-010`과 4.2\~4.6절의 열 이름, 허용 값, 시각 형식, `not_reached` 순서, `train_excluded = 1`, `success`와 `fail_category`·`duration_s`·`guard_hold_count`·`guard_stop_count`의 일관성, `towel_trials_motors.csv`의 `trial_id` 참조, `eval/*.csv`의 `model` 참조, `demo_log.csv`의 과제별 누적을 검사한다. 교차 참조는 `--trials`, `--models`로 넘긴 파일을 쓰고, 생략하면 함께 넘긴 파일이나 대상 파일과 같은 폴더의 `towel_trials.csv`, `models.csv`를 찾는다. 참조할 파일을 찾지 못하면 오류다. 오류가 있으면 파일, 줄 번호, 열, 사유를 알리고 종료 코드 1로 끝난다.
-  - `validate`는 다음 일관성도 검사한다. `T1`은 `trifold_left`, `trifold_right`, `final_shape`와 두 `trifold_*_err_mm`가 모두 `na`다. `T2`는 접기 네 열에 `na`를 쓰지 않는다. `success = 0`이면 `fail_category`가 `none`이 아니다. `fail_category = guard_stop`이면 `guard_hold_count`와 `guard_stop_count`의 합이 1 이상이다. `stage = 5`이고 `condition = default`이면 `end_photo_top`이 비어 있지 않다. 헤더만 있고 행이 없는 CSV는 오류다.
+  - `validate`는 다음 일관성도 검사한다. `T1`은 `trifold_left`, `trifold_right`, `final_shape`와 두 `trifold_*_err_mm`가 모두 `na`다. `T2`는 접기 네 열에 `na`를 쓰지 않는다. `success = 0`이면 `fail_category`가 `none`이 아니다. `fail_category = guard_stop`이면 `guard_hold_count`와 `guard_stop_count`의 합이 1 이상이다. `stage = 5`이고 `condition = default`이면 `end_photo_top`이 비어 있지 않다. `towel_trials_motors.csv`에서 `start_temp_c`와 `start_temp_time`, `end_temp_c`와 `end_temp_time`은 각각 함께 채우거나 함께 비운다. `demo_log.csv`에서 `reject_only_demos`가 비어 있지 않으면 `saved_demos` 이하여야 한다. `eval/*.csv`에서 `half_fold`가 `not_reached`이면 `edge_err_left_mm`·`edge_err_right_mm`가 `na`이고, `trifold_left`·`trifold_right`가 `not_reached`이면 해당 `trifold_*_err_mm`가 `na`다. 헤더만 있고 행이 없는 CSV는 오류다.
   - `validate`는 15 mm, 틀 치수처럼 수건을 잰 뒤 바뀌는 기준값을 코드에 고정해 접기 판정을 다시 하지 않는다. 열의 형식과 열 사이의 논리만 검사한다.
-  - `python3 scripts/eval_summary.py summary <eval CSV 파일...>`: 먼저 `validate`를 통과한 평가 기록 파일만 집계한다.
+  - `python3 scripts/eval_summary.py summary <eval CSV 파일...> [--models <경로>]`: 먼저 `validate`를 통과한 평가 기록 파일만 집계한다.
 - REQ-REC-017: `summary`는 `(stage, task, round, model, condition, task_def_ver)` 묶음마다 따로 집계한다. 서로 다른 `condition`(예: 5단계 1번 `default` 30회와 5단계 2번 `ood_pose`, `new_towel`, `lighting` 각 10회)이나 다른 `task_def_ver`를 합쳐 성공률을 계산하지 않는다(PLAN.md 5단계 2번).
 - REQ-REC-018: `summary`는 각 묶음에서 다음 지표를 계산해 표로 출력한다(PLAN.md 5단계 3번).
   1. 전체 시도 수 `n`, 성공 수 `k`, 성공률 `k / n`(`n = 0`이면 `na`)
@@ -295,7 +297,7 @@
 - 3단계 기록 완료 기준(PLAN.md 3단계): T1 첫 평가 20회의 접기 구간별 결과와 녹화·정리·학습·평가·전환 시간 기록이 저장소에 있다.
 - 4단계 관문(PLAN.md 4단계): 과제별 20회 평가(`condition = default`)에서 14회 이상 성공했다.
 - 5단계 완료 기준(PLAN.md 1절, 5단계): 최종 30회 연속 평가(`condition = default`)에서 21회 이상 성공(70%, 95% Wilson 구간 약 52.1\~83.3%)하거나, 미달이면 원인과 도달한 수준을 수치로 기록했다. 5단계 2번 세 조건 각 10회를 따로 기록했다.
-- 저장소의 모든 기록 CSV가 `scripts/eval_summary.py validate`와 `SPEC-000 TC-SYS-010-01`을 통과한다.
+- 저장소의 모든 기록 CSV(`docs/templates/` 양식 제외)가 `scripts/eval_summary.py validate`와 `SPEC-000 TC-SYS-010-01`을 통과한다.
 
 ## 8. 검증 방법
 

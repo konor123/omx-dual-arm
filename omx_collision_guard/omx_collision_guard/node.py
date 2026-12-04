@@ -3,8 +3,13 @@
 Commands for follower <set> arrive on /<set>/leader/joint_trajectory (the
 leader, Cyclo Intelligence inference, or any other program) and are passed to
 /<set>/arm_controller/joint_trajectory only when the followers stay apart.
+
+~/state (std_msgs/String) is JSON: gap_m, and per follower mode, has_state,
+joint1_ok and last_state_time (ROS time in seconds of the last valid joint
+state, or null).
 """
 import argparse
+import json
 import sys
 import time
 
@@ -23,7 +28,7 @@ from .layout import load
 from .model import ARM_JOINTS
 
 MONITOR_PERIOD = 0.02
-STATUS_PERIOD = 1.0
+STATUS_PERIOD = 0.5
 WAIT_WARNING = 10.0
 BYPASS_WARNING = 60.0
 
@@ -51,6 +56,7 @@ class CollisionGuard(Node):
         self.warned_bypass = {}
         self.out = {}
         self.cancel = {}
+        self.last_state = {name: None for name in self.names}
         for name in self.names:
             self.create_subscription(
                 JointState, f'/{name}/joint_states',
@@ -72,7 +78,10 @@ class CollisionGuard(Node):
             f'{layout.stop_clearance * 1000:.0f} mm are held.')
 
     def on_states(self, name, msg):
-        self.arbiter.joint_states(name, msg.name, msg.position, time.monotonic())
+        now = time.monotonic()
+        self.arbiter.joint_states(name, msg.name, msg.position, now)
+        if self.arbiter.followers[name].time == now:
+            self.last_state[name] = self.get_clock().now().nanoseconds * 1e-9
 
     def on_command(self, name, msg):
         points = [(list(p.positions), seconds(p.time_from_start)) for p in msg.points]
@@ -112,8 +121,11 @@ class CollisionGuard(Node):
             self.gap_pub.publish(Float64(data=float(self.arbiter.gap)))
 
     def on_status(self):
-        self.state_pub.publish(String(data=self.arbiter.summary()))
         now = time.monotonic()
+        status = self.arbiter.status(now)
+        for name, entry in status['followers'].items():
+            entry['last_state_time'] = self.last_state[name]
+        self.state_pub.publish(String(data=json.dumps(status)))
         missing = [n for n, f in self.arbiter.followers.items() if f.q is None]
         if missing and not self.warned_wait and now - self.started > WAIT_WARNING:
             self.get_logger().warning(

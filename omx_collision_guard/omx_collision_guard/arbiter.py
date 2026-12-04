@@ -17,6 +17,10 @@ Two checks run on every follower that is started:
 A held follower takes commands again once a command starts within
 rejoin_max_diff of its pose and passes the check, so it does not jump.
 
+A follower whose latest joint state is not all finite numbers, or whose
+joint1 is outside the range of joint1.check, takes no commands until that
+clears; the other followers are still checked against its pose.
+
 A command that never narrows the gap passes even when the arms are already
 too close, so they can be held still or moved apart. Joint motion smaller than
 velocity_deadband is not carried forward, so encoder noise does not stop arms
@@ -29,9 +33,11 @@ clearance, stop_clearance, lookahead, velocity_deadband and drift come from
 configs/guard.yaml (see layout.py).
 """
 import collections
+import math
 
 import numpy as np
 
+from . import joint1
 from .distance import clearance
 from .model import ARM_JOINTS, JOINTS
 
@@ -72,6 +78,7 @@ class _Follower:
         self.history = collections.deque()
         self.mode = HELD
         self.followed = False
+        self.invalid = None       # why the latest joint state was not used, or None
         self.origin = None        # pose when the pending trajectory was passed on
         self.pending = []
         self.pending_until = 0.0
@@ -135,8 +142,9 @@ class Arbiter:
                 if np.isfinite(positions[index[joint]]):
                     q[k] = positions[index[joint]]
                 elif k < _ARM:
+                    f.invalid = f'{joint} is not a finite number'
                     return
-        f.q, f.time = q, now
+        f.q, f.time, f.invalid = q, now, None
         f.history.append((now, q))
         while len(f.history) > 2 and now - f.history[1][0] >= VELOCITY_WINDOW:
             f.history.popleft()
@@ -193,6 +201,9 @@ class Arbiter:
         stale = self._stale(now)
         if stale:
             return self._block(name, now, f'no joint states from {", ".join(stale)}')
+        problem = self._joint1_problem(name)
+        if problem:
+            return self._block(name, now, problem)
         unknown = [j for j in joint_names if j not in JOINTS]
         if unknown or not points:
             return self._block(name, now, f'trajectory has no points or unknown joints {unknown}')
@@ -246,6 +257,15 @@ class Arbiter:
             message = self._say(f, now, False, text)
         f.followed = True
         return Verdict(True, message=message)
+
+    def _joint1_problem(self, name):
+        f = self.followers[name]
+        if f.invalid:
+            return f'latest joint state of {name}: {f.invalid}'
+        reason = joint1.check(f.q[0])
+        if reason:
+            return f'{name} joint1 {math.degrees(f.q[0]):.1f} deg is {joint1.REASONS[reason]}'
+        return None
 
     def _block(self, name, now, reason):
         f = self.followers[name]
@@ -321,7 +341,15 @@ class Arbiter:
             f.unsaid, f.last_log = None, now
         return Stop(stop, holds)
 
-    def summary(self):
-        parts = [f'{n} {f.mode}' for n, f in self.followers.items()]
-        gap = 'unknown' if self.gap is None else f'{self.gap * 1000:.0f} mm'
-        return f'gap {gap}; ' + ', '.join(parts)
+    def status(self, now):
+        """Gap and, per follower, mode, whether valid joint states arrive, and the joint1 verdict."""
+        followers = {}
+        for name, f in self.followers.items():
+            fresh = f.q is not None and now - f.time <= self.state_timeout and f.invalid is None
+            followers[name] = {
+                'mode': f.mode,
+                'has_state': bool(fresh),
+                'joint1_ok': None if f.q is None else self._joint1_problem(name) is None,
+            }
+        gap = None if self.gap is None else round(float(self.gap), 4)
+        return {'gap_m': gap, 'followers': followers}

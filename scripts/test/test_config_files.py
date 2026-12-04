@@ -85,5 +85,77 @@ class CamerasCommand(unittest.TestCase):
         self.assertEqual(list(images), ['top', 'side'])
 
 
+def run_tool(content, *args, files=None):
+    """Run config_tool with a sets.yaml holding content; returns (exit code, stdout, stderr)."""
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, 'sets.yaml')
+        if content is not None:
+            with open(path, 'w', encoding='utf-8') as f:
+                f.write(content.replace('<tmp>', d))
+        extra = []
+        for name, text in (files or {}).items():
+            with open(os.path.join(d, name), 'w', encoding='utf-8') as f:
+                f.write(text)
+            extra = ['--guard-file', os.path.join(d, name)]
+        result = subprocess.run(
+            [sys.executable, os.path.join(SCRIPTS, 'config_tool.py'), '--file', path, *args, *extra],
+            capture_output=True, text=True)
+        return result.returncode, result.stdout.replace(d, '<tmp>'), result.stderr
+
+
+TWO_SETS = 'sets:\n  left: {leader_port: a, follower_port: b}\n  right: {leader_port: c, follower_port: d}\n'
+GUARD = 'sets:\n  left: {base: [-150, 0, 0], yaw: 90}\n  right: {base: [150, 0, 0], yaw: 90}\n'
+
+
+class SetsFile(unittest.TestCase):
+    """SPEC-000 6: a missing sets.yaml and one without sets are told apart, both point to ./omx ports."""
+
+    def test_missing_and_empty_are_told_apart(self):
+        code, _, missing = run_tool(None, 'sets')
+        self.assertEqual(code, 1)
+        self.assertIn('없습니다', missing)
+        code, _, empty = run_tool('sets: {}\n', 'sets')
+        self.assertEqual(code, 1)
+        self.assertIn('세트가 하나도 없습니다', empty)
+        self.assertNotEqual(missing, empty)
+        for text in (missing, empty):
+            self.assertIn('./omx ports', text)
+
+    def test_data_dir(self):
+        code, out, _ = run_tool(TWO_SETS + 'data_dir: <tmp>/data\n', 'data-dir')
+        self.assertEqual((code, out.strip()), (0, '<tmp>/data'))
+        code, _, err = run_tool(TWO_SETS, 'data-dir')
+        self.assertEqual(code, 1)
+        self.assertIn('data_dir', err)
+        code, _, err = run_tool(TWO_SETS + 'data_dir: relative/data\n', 'data-dir')
+        self.assertEqual(code, 1)
+        self.assertIn('절대 경로', err)
+
+
+class GuardCheck(unittest.TestCase):
+    """REQ-STA-006: ./omx start checks guard.yaml for the sets before it looks for any device."""
+
+    def test_good_file(self):
+        self.assertEqual(run_tool(TWO_SETS, 'guard-check', files={'guard.yaml': GUARD})[0], 0)
+
+    def test_refused_files(self):
+        cases = {
+            'missing set': 'sets:\n  left: {base: [-150, 0, 0], yaw: 90}\n',
+            'stop wider': 'clearance: 10\nstop_clearance: 20\n' + GUARD,
+            'not finite': 'clearance: .nan\n' + GUARD,
+        }
+        for name, text in cases.items():
+            with self.subTest(name=name):
+                code, _, err = run_tool(TWO_SETS, 'guard-check', files={'guard.yaml': text})
+                self.assertEqual(code, 1)
+                self.assertIn('충돌 방지 설정을 쓸 수 없습니다', err)
+        self.assertEqual(run_tool(TWO_SETS, 'guard-check', files={'guard.yaml': 'clearance: 15\nstop_clearance: 15\n' + GUARD})[0], 0)
+
+    def test_no_file(self):
+        code, _, err = run_tool(TWO_SETS, 'guard-check', '--guard-file', '/nonexistent/guard.yaml')
+        self.assertEqual(code, 1)
+        self.assertIn('not found', err)
+
+
 if __name__ == '__main__':
     unittest.main()

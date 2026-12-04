@@ -2,69 +2,67 @@
 """Wait until a leader arm is close to its follower.
 
 Exits 0 once every checked joint of the leader is within --max-diff of the
-follower. Exits 1 on timeout. The launch file connects the leader to the
-follower only after exit 0, so the follower does not jump.
+follower in MATCHES pairs of joint states in a row, each pair made of states
+that arrived since the pair before. Exits 1 on timeout. The launch file
+connects the leader to the follower only after exit 0, so the follower does
+not jump. A joint value that is missing or not a finite number never matches
+and does not end the wait.
 """
 import argparse
 import math
 import sys
 
-import rclpy
-from rclpy.node import Node
-from sensor_msgs.msg import JointState
+MATCHES = 3
+PERIOD = 0.2
 
 
-class ConnectGuard(Node):
+def compare(joints, leader, follower, max_diff):
+    """{joint: why it does not match} for one pair of states; empty when they match."""
+    problems = {}
+    for joint in joints:
+        a, b = leader.get(joint), follower.get(joint)
+        if a is None or b is None:
+            problems[joint] = 'no value'
+        elif not (math.isfinite(a) and math.isfinite(b)):
+            problems[joint] = 'not a finite number'
+        elif abs(a - b) > max_diff:
+            diff = a - b
+            turns = round(diff / (2 * math.pi))
+            near_turn = turns and abs(diff - turns * 2 * math.pi) < max_diff
+            problems[joint] = f'{diff:+.2f} rad' + (' (about a full turn)' if near_turn else '')
+    return problems
 
-    def __init__(self, args):
-        super().__init__('connect_guard')
-        self.joints = args.joints
-        self.max_diff = args.max_diff
-        self.deadline = self.get_clock().now().nanoseconds + int(args.timeout * 1e9)
+
+class Matcher:
+    """Counts matching pairs of fresh states in a row."""
+
+    def __init__(self, joints, max_diff):
+        self.joints = list(joints)
+        self.max_diff = max_diff
         self.leader = {}
         self.follower = {}
+        self.fresh = {'leader': False, 'follower': False}
         self.matches = 0
-        self.result = None
-        self.create_subscription(
-            JointState, args.leader_states, lambda m: self.store(self.leader, m), 10)
-        self.create_subscription(
-            JointState, args.follower_states, lambda m: self.store(self.follower, m), 10)
-        self.create_timer(0.2, self.check)
-        self.ticks = 0
+        self.problems = {}
 
-    @staticmethod
-    def store(target, msg):
-        for name, position in zip(msg.name, msg.position):
-            target[name] = position
+    def state(self, side, names, positions):
+        target = self.leader if side == 'leader' else self.follower
+        target.clear()
+        for name, position in zip(names, positions):
+            target[name] = float(position)
+        self.fresh[side] = True
 
-    def check(self):
-        self.ticks += 1
-        if self.get_clock().now().nanoseconds > self.deadline:
-            self.get_logger().error('Leader and follower did not match in time. Not connected.')
-            self.result = 1
-            return
-        missing = [j for j in self.joints if j not in self.leader or j not in self.follower]
-        if missing:
-            if self.ticks % 10 == 0:
-                self.get_logger().info(f'Waiting for joint states of {missing}')
-            return
-        diffs = {j: self.leader[j] - self.follower[j] for j in self.joints}
-        far = {j: d for j, d in diffs.items() if abs(d) > self.max_diff}
-        if not far:
-            self.matches += 1
-            if self.matches >= 3:
-                self.get_logger().info('Leader matches the follower. Connecting.')
-                self.result = 0
-            return
-        self.matches = 0
-        if self.ticks % 10 == 0:
-            parts = []
-            for joint, diff in far.items():
-                turns = round(diff / (2 * math.pi))
-                note = ' (about a full turn)' if turns and abs(diff - turns * 2 * math.pi) < self.max_diff else ''
-                parts.append(f'{joint} {diff:+.2f} rad{note}')
-            self.get_logger().info(
-                f'Move the leader to the follower pose. Leader minus follower: {", ".join(parts)}')
+    def tick(self):
+        """Judge the pair received since the last tick. True once MATCHES in a row."""
+        if not all(self.fresh.values()):
+            stale = [side for side, new in self.fresh.items() if not new]
+            self.problems = {'state': f'no new joint state from the {" and ".join(stale)}'}
+            self.matches = 0
+        else:
+            self.problems = compare(self.joints, self.leader, self.follower, self.max_diff)
+            self.matches = 0 if self.problems else self.matches + 1
+        self.fresh = {'leader': False, 'follower': False}
+        return self.matches >= MATCHES
 
 
 def main():
@@ -74,16 +72,45 @@ def main():
     parser.add_argument('--joints', nargs='+', required=True)
     parser.add_argument('--max-diff', type=float, required=True)
     parser.add_argument('--timeout', type=float, required=True)
-    args = parser.parse_args(rclpy.utilities.remove_ros_args(sys.argv)[1:])
 
+    import rclpy
+    from sensor_msgs.msg import JointState
+
+    args = parser.parse_args(rclpy.utilities.remove_ros_args(sys.argv)[1:])
     rclpy.init()
-    node = ConnectGuard(args)
+    node = rclpy.create_node('connect_guard')
+    log = node.get_logger()
+    matcher = Matcher(args.joints, args.max_diff)
+    node.create_subscription(
+        JointState, args.leader_states,
+        lambda m: matcher.state('leader', m.name, m.position), 10)
+    node.create_subscription(
+        JointState, args.follower_states,
+        lambda m: matcher.state('follower', m.name, m.position), 10)
+    deadline = node.get_clock().now().nanoseconds + int(args.timeout * 1e9)
+    state = {'result': None, 'ticks': 0}
+
+    def check():
+        state['ticks'] += 1
+        if node.get_clock().now().nanoseconds > deadline:
+            log.error('Leader and follower did not match in time. Not connected.')
+            state['result'] = 1
+            return
+        if matcher.tick():
+            log.info('Leader matches the follower. Connecting.')
+            state['result'] = 0
+            return
+        if state['ticks'] % 10 == 0 and matcher.problems:
+            parts = ', '.join(f'{joint} {why}' for joint, why in matcher.problems.items())
+            log.info(f'Move the leader to the follower pose. Leader minus follower: {parts}')
+
+    node.create_timer(PERIOD, check)
     try:
-        while rclpy.ok() and node.result is None:
+        while rclpy.ok() and state['result'] is None:
             rclpy.spin_once(node, timeout_sec=0.5)
     except KeyboardInterrupt:
         pass
-    result = 1 if node.result is None else node.result
+    result = 1 if state['result'] is None else state['result']
     node.destroy_node()
     rclpy.try_shutdown()
     sys.exit(result)

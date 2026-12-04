@@ -3,6 +3,7 @@
 Lengths in the file are millimetres and angles are degrees.
 """
 import itertools
+import math
 import os
 
 import numpy as np
@@ -30,20 +31,27 @@ class Layout:
         self.drift = drift
 
 
-def _vector(where, value):
-    if not isinstance(value, (list, tuple)) or len(value) != 3:
-        raise ValueError(f'{where} must be [x, y, z] in mm.')
-    try:
-        return np.array([float(v) for v in value]) * MM
-    except (TypeError, ValueError):
-        raise ValueError(f'{where} must be [x, y, z] in mm.') from None
-
-
-def _length(where, value, minimum=1.0):
+def _number(where, value, unit):
+    """value as a finite float."""
+    if isinstance(value, bool):
+        raise ValueError(f'{where} must be a number in {unit}.')
     try:
         number = float(value)
     except (TypeError, ValueError):
-        raise ValueError(f'{where} must be a number in mm.') from None
+        raise ValueError(f'{where} must be a number in {unit}.') from None
+    if not math.isfinite(number):
+        raise ValueError(f'{where} is {value}. It must be a finite number in {unit}.')
+    return number
+
+
+def _vector(where, value):
+    if not isinstance(value, (list, tuple)) or len(value) != 3:
+        raise ValueError(f'{where} must be [x, y, z] in mm.')
+    return np.array([_number(where, v, 'mm') for v in value]) * MM
+
+
+def _length(where, value, minimum=1.0):
+    number = _number(where, value, 'mm')
     if number < minimum:
         raise ValueError(f'{where} is {number} mm. Lengths in this file are millimetres.')
     return number * MM
@@ -104,9 +112,9 @@ def load(path, names=None):
         if extra:
             raise ValueError(f'{path}: set "{name}" has unknown keys {extra}.')
         try:
-            yaw = float(entry['yaw'])
-        except (TypeError, ValueError):
-            raise ValueError(f'{path}: sets.{name}.yaw must be a number in degrees.') from None
+            yaw = _number(f'sets.{name}.yaw', entry['yaw'], 'degrees')
+        except ValueError as error:
+            raise ValueError(f'{path}: {error}') from None
         arms[name] = Arm(
             name, _vector(f'sets.{name}.base', entry['base']), yaw,
             _holds(name, entry.get('holds')))
@@ -117,15 +125,15 @@ def load(path, names=None):
     if stop_clearance > clearance:
         raise ValueError(f'{path}: stop_clearance must not be larger than clearance.')
     try:
-        lookahead = float(settings['lookahead'])
-    except (TypeError, ValueError):
-        raise ValueError(f'{path}: lookahead must be a number of seconds.') from None
+        lookahead = _number('lookahead', settings['lookahead'], 'seconds')
+    except ValueError as error:
+        raise ValueError(f'{path}: {error}') from None
     if not 0.0 <= lookahead <= 1.0:
         raise ValueError(f'{path}: lookahead must be between 0 and 1 s.')
     try:
-        deadband = float(settings['velocity_deadband'])
-    except (TypeError, ValueError):
-        raise ValueError(f'{path}: velocity_deadband must be a number of degrees.') from None
+        deadband = _number('velocity_deadband', settings['velocity_deadband'], 'degrees')
+    except ValueError as error:
+        raise ValueError(f'{path}: {error}') from None
     if not 0.0 <= deadband <= 5.0:
         raise ValueError(f'{path}: velocity_deadband must be between 0 and 5 degrees.')
     drift = _length('drift', settings['drift'])

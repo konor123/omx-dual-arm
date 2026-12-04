@@ -6,8 +6,9 @@ import sys
 
 import yaml
 
-DEFAULT_FILE = os.path.join(
-    os.path.dirname(os.path.dirname(os.path.realpath(__file__))), 'configs', 'sets.yaml')
+REPO = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+DEFAULT_FILE = os.path.join(REPO, 'configs', 'sets.yaml')
+GUARD_FILE = os.path.join(REPO, 'configs', 'guard.yaml')
 JOINTS = ['joint1', 'joint2', 'joint3', 'joint4', 'joint5', 'gripper_joint_1']
 
 
@@ -17,13 +18,43 @@ def fail(message):
 
 
 def load(path):
+    name = os.path.relpath(path, REPO) if path.startswith(REPO + os.sep) else path
     if not os.path.isfile(path):
-        fail(f'{path} not found. Run: ./omx ports')
+        fail(f'{name} 이 없습니다. ./omx ports 로 보드를 찾아 만드세요.')
     with open(path, encoding='utf-8') as f:
         data = yaml.safe_load(f) or {}
-    if not isinstance(data.get('sets'), dict) or not data['sets']:
-        fail(f'{path}: "sets" must list at least one set.')
+    if not isinstance(data, dict) or not isinstance(data.get('sets'), dict) or not data['sets']:
+        fail(f'{name} 에 세트가 하나도 없습니다. ./omx ports 로 보드를 찾아 적으세요.')
     return data
+
+
+def data_dir(data):
+    """The data_dir folder, created if missing; fails when it is not set or not writable."""
+    value = data.get('data_dir')
+    if not isinstance(value, str) or not value.strip():
+        fail('configs/sets.yaml 에 data_dir 이 없습니다. 저장소 밖의 데이터 폴더 경로를 적으세요.')
+    path = os.path.expanduser(value.strip())
+    if not os.path.isabs(path):
+        fail(f'data_dir 은 절대 경로여야 합니다: {value}')
+    if os.path.realpath(path) == REPO or os.path.realpath(path).startswith(REPO + os.sep):
+        fail(f'data_dir 은 저장소 밖이어야 합니다: {value}')
+    try:
+        os.makedirs(path, exist_ok=True)
+    except OSError as error:
+        fail(f'data_dir 을 만들 수 없습니다: {value} ({error.strerror})')
+    if not os.access(path, os.W_OK | os.X_OK):
+        fail(f'data_dir 에 쓸 수 없습니다: {value}')
+    return path
+
+
+def guard_check(path, names):
+    """Fail unless the collision guard can run for these sets with this guard.yaml."""
+    sys.path.insert(0, os.path.join(REPO, 'omx_collision_guard'))
+    from omx_collision_guard.layout import load as load_layout
+    try:
+        load_layout(path, names)
+    except ValueError as error:
+        fail(f'충돌 방지 설정을 쓸 수 없습니다: {error}')
 
 
 def select(data, names):
@@ -75,6 +106,11 @@ def main():
         sub.add_parser(name).add_argument('names', nargs='*')
     sub.add_parser('cameras')
     sub.add_parser('cyclo-config').add_argument('set')
+    sub.add_parser('data-dir').add_argument(
+        '--raw', action='store_true', help='print the configured path without checking it here')
+    guard = sub.add_parser('guard-check')
+    guard.add_argument('names', nargs='*')
+    guard.add_argument('--guard-file', default=GUARD_FILE)
     args = parser.parse_args()
 
     data = load(args.file)
@@ -90,6 +126,16 @@ def main():
             device = entry.get('device') if isinstance(entry, dict) else entry
             if device:
                 print(name, device)
+    elif args.command == 'data-dir':
+        if args.raw:
+            value = data.get('data_dir')
+            if not isinstance(value, str) or not value.strip():
+                fail('configs/sets.yaml 에 data_dir 이 없습니다.')
+            print(value.strip())
+        else:
+            print(data_dir(data))
+    elif args.command == 'guard-check':
+        guard_check(args.guard_file, select(data, args.names))
     elif args.command == 'cyclo-config':
         select(data, [args.set])
         yaml.safe_dump(

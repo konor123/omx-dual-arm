@@ -37,17 +37,27 @@ def reach(arm, target, tool, joint5=0.0):
 
 
 class ExampleLayoutTest(unittest.TestCase):
-    """Two arms side by side, 300 mm apart, both working towards +x."""
+    """PLAN.md 3.5: two arms side by side, 300 mm apart, both working towards +y."""
 
     @classmethod
     def setUpClass(cls):
         cls.layout = layout.load(EXAMPLE)
         left, right = cls.layout.arms['left'], cls.layout.arms['right']
-        cls.left_front = reach(left, (0.2, 0, 0.05), 0.1)
-        cls.right_front = reach(right, (0.2, -0.3, 0.05), 0.1)
-        cls.left_middle = reach(left, (0.2, -0.15, 0.05), 0.1)
-        cls.right_middle = reach(right, (0.2, -0.15, 0.05), 0.1)
-        cls.left_across = reach(left, (0.2, -0.22, 0.05), 0.1)
+        cls.left_front = reach(left, (-0.15, 0.2, 0.05), 0.1)
+        cls.right_front = reach(right, (0.15, 0.2, 0.05), 0.1)
+        cls.left_middle = reach(left, (0.0, 0.2, 0.05), 0.1)
+        cls.right_middle = reach(right, (0.0, 0.2, 0.05), 0.1)
+        cls.left_across = reach(left, (0.07, 0.2, 0.05), 0.1)
+
+    def test_tc_sys_001_01_both_arms_face_plus_y_at_joint1_zero(self):
+        """TC-SYS-001-01: the example bases are at x -150 and 150 mm and reach towards +y."""
+        for name, x in (('left', -150.0), ('right', 150.0)):
+            arm = self.layout.arms[name]
+            np.testing.assert_allclose(arm.base / 0.001, (x, 0.0, 0.0), atol=1e-9)
+            tip = arm.point(np.zeros(6), WRIST)
+            direction = (tip - arm.base)[:2]
+            self.assertAlmostEqual(direction[0], 0.0, places=9)
+            self.assertGreater(direction[1], 0.1)
 
     def arbiter(self, left, right, guard=None):
         arbiter = Arbiter(guard or self.layout, rejoin_max_diff=3.0)
@@ -119,8 +129,10 @@ class ReaderTest(unittest.TestCase):
         self.assertAlmostEqual(result.lookahead, 0.15)
         self.assertAlmostEqual(result.velocity_deadband, math.radians(0.3))
         self.assertAlmostEqual(result.drift, 0.003)
-        np.testing.assert_allclose(result.arms['right'].base, (0, -0.3, 0))
-        self.assertEqual(result.arms['right'].yaw_deg, 0.0)
+        np.testing.assert_allclose(result.arms['left'].base, (-0.15, 0, 0))
+        np.testing.assert_allclose(result.arms['right'].base, (0.15, 0, 0))
+        self.assertEqual(result.arms['left'].yaw_deg, 90.0)
+        self.assertEqual(result.arms['right'].yaw_deg, 90.0)
         self.assertEqual(result.arms['left'].names, result.arms['right'].names)    # nothing held
 
     def test_selects_sets(self):
@@ -158,6 +170,28 @@ class ReaderTest(unittest.TestCase):
             layout.load(self.write('drift: 10\n' + sets))
         with self.assertRaisesRegex(ValueError, 'between 0 and 5 degrees'):
             layout.load(self.write('velocity_deadband: 10\n' + sets))
+
+    def test_rejects_values_that_are_not_finite(self):
+        """REQ-STA-006: positions, directions and limits must be finite numbers."""
+        sets = 'sets:\n  a: {base: [0, 0, 0], yaw: 0}\n  b: {base: [300, 0, 0], yaw: 90}\n'
+        for text in ('clearance: .nan\n' + sets,
+                     'stop_clearance: .inf\n' + sets,
+                     'drift: .nan\n' + sets,
+                     'lookahead: .nan\n' + sets,
+                     'sets:\n  a: {base: [.nan, 0, 0], yaw: 0}\n',
+                     'sets:\n  a: {base: [0, 0, 0], yaw: .inf}\n',
+                     'sets:\n  a:\n    base: [0, 0, 0]\n    yaw: 0\n'
+                     '    holds: [{name: cup, sphere: {center: [120, 0, 0], radius: .nan}}]\n'):
+            with self.subTest(text=text), self.assertRaisesRegex(ValueError, 'finite|must be'):
+                layout.load(self.write(text))
+
+    def test_tc_sta_006_02_stop_clearance_equal_to_clearance_is_taken(self):
+        """TC-STA-006-02 (the file part): equal clearances load, a wider stop is refused."""
+        sets = 'sets:\n  a: {base: [0, 0, 0], yaw: 0}\n'
+        result = layout.load(self.write('clearance: 15\nstop_clearance: 15\n' + sets))
+        self.assertAlmostEqual(result.stop_clearance, result.clearance)
+        with self.assertRaisesRegex(ValueError, 'no entry for set right'):
+            layout.load(self.write(sets), ['a', 'right'])
 
     def test_rejects_stop_wider_than_clearance(self):
         with self.assertRaisesRegex(ValueError, 'stop_clearance'):

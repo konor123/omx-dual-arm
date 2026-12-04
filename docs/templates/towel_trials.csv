@@ -1,0 +1,1 @@
+trial_id,time,towel,mat,grasp_method,action,success,edge_err_left_mm,edge_err_right_mm,drag_mm,duration_s,prep_s,center_dx_mm,center_dy_mm,angle_err_deg,fold_or_wrinkle,landing_class,max_temp_c,max_load_pct,max_current_ma,error,video_file,note
