@@ -78,7 +78,7 @@ config() { rexec python3 "$IN/scripts/config_tool.py" "$@"; }
 
 confirm() {
     [ "${ASSUME_YES:-0}" = 1 ] && return 0
-    read -r -p "$1 계속하려면 Enter, 그만두려면 Ctrl + C: " _
+    read -r -p "$1 계속하려면 Enter, 그만두려면 Ctrl + C: " _ || { warn ""; die "확인 입력을 받지 못해 그만둡니다."; }
 }
 
 # ---------------------------------------------------------------- setup
@@ -177,10 +177,22 @@ start_cameras() {
     while read -r name device; do
         [ -n "$name" ] || continue
         rexec test -e "$device" || { warn "  카메라 $name 이 보이지 않습니다: $(basename "$device")"; continue; }
-        detached "$ROBOT" "$RUN/$name.pid" "$RUN/$name.log" \
+        detached "$ROBOT" "$RUN/camera-$name.pid" "$RUN/camera-$name.log" \
             ros2 launch open_manipulator_bringup camera_usb_cam.launch.py "name:=$name" "video_device:=$device"
         say "  카메라 $name"
     done < <(config cameras)
+}
+
+abort_start() {   # message, exit code. Leaves a lifted follower powered.
+    trap - INT
+    if [ "$MOCK" != 1 ] && log_has 'Moving to the start pose'; then
+        warn "$1 팔로워가 이미 들려 있어 끄지 않았습니다."
+        warn "팔로워를 손으로 받치고 ./omx stop 을 실행하세요."
+    else
+        warn "$1 팔을 끕니다."
+        ASSUME_YES=1 cmd_stop
+    fi
+    exit "$2"
 }
 
 cmd_start() {
@@ -203,14 +215,13 @@ cmd_start() {
     selected="$(echo "$names" | paste -sd, -)"
     count_sets="$(echo "$names" | wc -l)"
     if [ "$count_sets" -gt 1 ]; then
-        if [ -f "$REPO/configs/guard.yaml" ]; then
-            say "충돌 방지: 켜짐 (configs/guard.yaml)"
-        else
-            warn "충돌 방지가 꺼져 있습니다. 두 팔로워가 서로 닿을 수 있으면 configs/guard.yaml 을 만드세요 (README의 '충돌 방지')."
-        fi
+        [ -f "$REPO/configs/guard.yaml" ] \
+            || die "두 세트 이상을 켜려면 configs/guard.yaml 이 있어야 합니다. configs/guard.example.yaml 을 복사해 팔로워가 선 자리를 적으세요 (README의 '충돌 방지')."
+        say "충돌 방지: 켜짐 (configs/guard.yaml)"
     fi
 
     local launch_args="sets:=$selected"
+    [ "$count_sets" -gt 1 ] && launch_args="$launch_args guard:=true"
     [ "$leader" = 1 ] || launch_args="$launch_args leader:=false"
     if [ "$MOCK" = 1 ]; then
         launch_args="$launch_args use_mock_hardware:=true"
@@ -242,7 +253,7 @@ cmd_start() {
     rexec rm -f "$LAUNCH_LOG"
     detached "$ROBOT" "$RUN/launch.pid" "$LAUNCH_LOG" \
         ros2 launch "$IN/launch/omx_dual_ai.launch.py" $launch_args
-    trap 'say ""; say "중단합니다."; ASSUME_YES=1 cmd_stop; exit 130' INT
+    trap 'say ""; abort_start "중단합니다." 130' INT
 
     SHOWN=0
     local announced=0
@@ -251,15 +262,7 @@ cmd_start() {
         show_new_lines
         if log_has 'Error opening serial port|no status packet|controllers failed|did not finish|start pose refused|start pose not run|STOP: |Collision guard exited|Caught exception in launch'; then
             rexec grep -a -E 'Error|ERROR|exception' "$LAUNCH_LOG" | sed -E 's/\x1b\[[0-9;]*m//g' | tail -5 >&2
-            trap - INT
-            if log_has 'Moving to the start pose'; then
-                warn "팔을 켜는 중에 오류가 났습니다. 팔로워가 이미 들려 있어 끄지 않았습니다."
-                warn "팔로워를 손으로 받치고 ./omx stop 을 실행하세요."
-            else
-                warn "팔을 켜지 못했습니다. 팔을 끕니다."
-                ASSUME_YES=1 cmd_stop
-            fi
-            exit 1
+            abort_start "팔을 켜는 중에 오류가 났습니다." 1
         fi
         if [ "$announced" = 0 ] && [ "$(log_count 'leader ready')" -ge "$count_sets" ]; then
             say ""

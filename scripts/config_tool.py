@@ -40,7 +40,7 @@ def cyclo_config(set_name, cameras):
             'topic': f'/{name}/image_raw/compressed',
             'msg_type': 'sensor_msgs/msg/CompressedImage',
         }
-        for name in (cameras or ['camera1'])
+        for name in (cameras or ['top', 'side'])
     }
     section = {
         'robot_name': f'OMX {set_name}',
@@ -86,8 +86,10 @@ def main():
             entry = data['sets'][name]
             print(name, entry['leader_port'], entry['follower_port'])
     elif args.command == 'cameras':
-        for name, device in cameras.items():
-            print(name, device)
+        for name, entry in cameras.items():
+            device = entry.get('device') if isinstance(entry, dict) else entry
+            if device:
+                print(name, device)
     elif args.command == 'cyclo-config':
         select(data, [args.set])
         yaml.safe_dump(

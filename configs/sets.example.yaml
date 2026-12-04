@@ -6,4 +6,8 @@ sets:
     leader_port: /dev/serial/by-id/usb-ROBOTIS_OpenRB-150_<right leader board>-if00
     follower_port: /dev/serial/by-id/usb-ROBOTIS_OpenRB-150_<right follower board>-if00
 cameras:
-  camera1: /dev/v4l/by-id/<camera>-video-index0
+  top:
+    device: /dev/v4l/by-id/<top camera>-video-index0
+  side:
+    device: /dev/v4l/by-id/<side camera>-video-index0
+data_dir: <data folder outside the repository>

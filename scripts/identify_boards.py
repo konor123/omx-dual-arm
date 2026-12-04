@@ -13,8 +13,11 @@ import sys
 import termios
 import time
 
+import yaml
+
 BOARDS = '/dev/serial/by-id/usb-ROBOTIS_OpenRB-150_*'
 CAMERAS = '/dev/v4l/by-id/*-video-index0'
+CAMERA_ROLES = (('top', '위에서 내려다보는 카메라'), ('side', '옆에서 비스듬히 보는 카메라'))
 LEADER_IDS = range(1, 7)
 FOLLOWER_IDS = range(11, 17)
 POSITION = (132, 4)
@@ -142,22 +145,57 @@ def choose_cameras():
     print('\n카메라:')
     for number, device in enumerate(devices, 1):
         print(f'  {number}. {os.path.basename(device)}')
-    answer = input('웹 화면에 쓸 카메라 번호를 순서대로 입력하세요 (예: 2 3, 없으면 Enter): ')
-    for number in answer.split():
-        if number.isdigit() and 1 <= int(number) <= len(devices):
-            cameras[f'camera{len(cameras) + 1}'] = devices[int(number) - 1]
+    for name, role in CAMERA_ROLES:
+        answer = input(f'{role}({name})의 번호 (지금 설정을 그대로 두려면 Enter): ').strip()
+        if not answer:
+            continue
+        if not answer.isdigit() or not 1 <= int(answer) <= len(devices):
+            sys.exit(f'카메라 번호는 1부터 {len(devices)} 사이여야 합니다.')
+        device = devices[int(answer) - 1]
+        if device in cameras.values():
+            sys.exit('한 카메라를 위와 옆에 함께 쓸 수 없습니다.')
+        cameras[name] = device
     return cameras
 
 
+def merge(old, sets, cameras):
+    """New sets and camera devices. A camera role left unanswered keeps its old entry;
+    data_dir and each camera's settings carry over from the old file."""
+    data = {'sets': {name: {'leader_port': leader, 'follower_port': follower}
+                     for name, (leader, follower) in sets.items()}}
+    old_cameras = old.get('cameras') if isinstance(old.get('cameras'), dict) else {}
+    merged = {}
+    for name, _ in CAMERA_ROLES:
+        entry = old_cameras.get(name)
+        entry = {'device': entry} if isinstance(entry, str) else dict(entry) if isinstance(entry, dict) else None
+        if name in cameras:
+            settings = {k: v for k, v in (entry or {}).items() if k != 'device'}
+            merged[name] = {'device': cameras[name], **settings}
+        elif entry and entry.get('device'):
+            merged[name] = entry
+    if merged:
+        data['cameras'] = merged
+    if old.get('data_dir'):
+        data['data_dir'] = old['data_dir']
+    return data
+
+
+def read_old(path):
+    if not os.path.isfile(path):
+        return {}
+    try:
+        with open(path, encoding='utf-8') as f:
+            old = yaml.safe_load(f)
+    except (OSError, yaml.YAMLError) as error:
+        print(f'기존 {os.path.basename(path)}을(를) 읽지 못해 새로 씁니다: {error}')
+        return {}
+    return old if isinstance(old, dict) else {}
+
+
 def write(path, sets, cameras):
-    lines = ['sets:']
-    for name, (leader, follower) in sets.items():
-        lines += [f'  {name}:', f'    leader_port: {leader}', f'    follower_port: {follower}']
-    if cameras:
-        lines.append('cameras:')
-        lines += [f'  {name}: {device}' for name, device in cameras.items()]
+    old = read_old(path)
     with open(path, 'w', encoding='utf-8') as f:
-        f.write('\n'.join(lines) + '\n')
+        yaml.safe_dump(merge(old, sets, cameras), f, sort_keys=False, default_flow_style=False, allow_unicode=True)
 
 
 def main():
