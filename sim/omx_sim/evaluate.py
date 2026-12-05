@@ -72,7 +72,7 @@ class Gate:
 
 class PolicyRunner:
 
-    def __init__(self, path, device=None):
+    def __init__(self, path, device=None, n_action_steps=None):
         import torch
         from lerobot.policies.act.modeling_act import ACTPolicy
         from lerobot.policies.factory import make_pre_post_processors
@@ -82,6 +82,10 @@ class PolicyRunner:
             self.policy.config.device = device
             self.policy.to(device)
         self.policy.eval()
+        if n_action_steps:   # how many actions of a chunk run before the policy looks again
+            if not 1 <= n_action_steps <= self.policy.config.chunk_size:
+                raise SystemExit(f'--n-action-steps must be 1..{self.policy.config.chunk_size}')
+            self.policy.config.n_action_steps = n_action_steps
         self.pre, self.post = make_pre_post_processors(self.policy.config, pretrained_path=path)
 
     def check_cameras(self, cameras):
@@ -139,6 +143,8 @@ def main(argv=None):
     ap.add_argument('--device', default=None)
     ap.add_argument('--videos', type=int, default=3, help='save top+side video of the first N trials')
     ap.add_argument('--cameras', default=None, help='camera file (default sim/cameras.yaml)')
+    ap.add_argument('--n-action-steps', type=int, default=None,
+                    help='actions of each predicted chunk to run before predicting again (default: as trained)')
     a = ap.parse_args(argv)
     if not a.expert and not a.policy:
         ap.error('--policy or --expert')
@@ -148,7 +154,7 @@ def main(argv=None):
     sim = TowelSim(cfg)
     cams = Cameras(sim)
     gate_path, limits, max_step = gate_config()
-    runner = PolicyRunner(a.policy, a.device) if a.policy else None
+    runner = PolicyRunner(a.policy, a.device, a.n_action_steps) if a.policy else None
     if runner is not None:
         runner.check_cameras(cfg.cameras)
         info = os.path.join(a.policy, 'train_config.json')
@@ -216,7 +222,8 @@ def main(argv=None):
     k = sum(r['half_fold'] == 'pass' for r in rows)
     errs = [max(r['edge_err_left_mm'], r['edge_err_right_mm']) for r in rows]
     summary = {
-        'source': 'expert' if a.expert else a.policy, 'trials': len(rows), 'half_fold_pass': k,
+        'source': 'expert' if a.expert else a.policy,
+        'n_action_steps': runner.policy.config.n_action_steps if runner else None, 'trials': len(rows), 'half_fold_pass': k,
         'pass_rate': round(k / max(1, len(rows)), 3), 'wilson95': wilson(k, len(rows)),
         'median_worse_corner_mm': round(float(np.median(errs)), 1),
         'median_far_over_near': round(float(np.median([r['far_over_near'] for r in rows])), 3),
