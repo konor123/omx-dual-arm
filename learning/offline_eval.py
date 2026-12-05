@@ -55,6 +55,8 @@ def main(argv=None) -> int:
     ap.add_argument('--json', help='결과를 JSON으로 저장할 파일')
     ap.add_argument('--seed', type=int, help='에피소드마다 난수를 고정한다(SmolVLA 등 샘플링 정책의 비교용)')
     ap.add_argument('--save-pred', help='예측 행동(프레임 x 12)을 .npy로 저장한다(export_cyclo.py 전후 비교용)')
+    ap.add_argument('--n-action-steps', type=int,
+                    help='행동 묶음에서 실제로 쓰는 개수를 바꾼다. 1이면 매 프레임 새 관측으로 다시 예측한다(ACT 등)')
     a = ap.parse_args(argv)
 
     import torch
@@ -69,6 +71,10 @@ def main(argv=None) -> int:
 
     cfg = PreTrainedConfig.from_pretrained(a.model)
     cfg.device = a.device
+    if a.n_action_steps:
+        if not hasattr(cfg, 'n_action_steps'):
+            raise SystemExit(f'{cfg.type} 정책에는 n_action_steps가 없습니다.')
+        cfg.n_action_steps = a.n_action_steps
     policy = get_policy_class(cfg.type).from_pretrained(a.model, config=cfg).to(a.device).eval()
     pre, post = make_pre_post_processors(cfg, pretrained_path=a.model,
                                          preprocessor_overrides={'device_processor': {'device': a.device}})

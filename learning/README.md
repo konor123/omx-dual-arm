@@ -55,6 +55,11 @@ learning/.venv/bin/python learning/train.py smolvla --dataset <데이터셋> --o
 - `--val-episodes N`: 마지막 N개 에피소드를 학습에서 빼 둔다. `offline_eval.py`가 이것으로 평가한다.
 - 기본 스텝: ACT 60,000, SmolVLA 30,000. `--steps`, `--batch-size`로 바꾸고, 그 밖의 `lerobot-train` 인자는 `--` 뒤에 붙인다.
 - SmolVLA는 사전학습 모델의 카메라 이름(`camera1`, `camera2`)에 `top`, `side`를 맞춰 학습한다(`rename_map`). 빈 카메라는 넣지 않는다.
+- 영상 크기가 학습 시간을 정한다. 640×480 두 대는 ACT 배치 16에서 2.4 step/s, 320×240으로 줄이면 배치 8에서 16 step/s다. 녹화는 640×480 그대로 하고 학습 전에 줄인 복사본을 만든다(30초 안팎). 추론 때 Cyclo가 같은 크기로 줄이게 한다(5절).
+  ```bash
+  learning/.venv/bin/python learning/resize_dataset.py --dataset <데이터셋> --output <데이터셋>_320x240 --width 320 --height 240
+  ```
+- 망친 에피소드는 `-- --dataset.episodes=[0,1,...]`로 빼고 학습한다(이때 `--val-episodes`는 쓰지 않고 평가 에피소드를 목록에서 뺀다).
 - 중단된 학습 이어 하기: `learning/.venv/bin/lerobot-train --config_path=<모델 폴더>/checkpoints/last/pretrained_model/train_config.json --resume=true`
 
 ## 3. 오프라인 평가
@@ -62,6 +67,8 @@ learning/.venv/bin/python learning/train.py smolvla --dataset <데이터셋> --o
 ```bash
 learning/.venv/bin/python learning/offline_eval.py --model <모델 폴더>/checkpoints/last/pretrained_model --dataset <데이터셋> --seed 0
 ```
+
+`--n-action-steps 1`이면 매 프레임 새 관측으로 다시 예측한다(행동 묶음 끝으로 갈수록 오차가 커지는 열린 고리 효과를 뺀다).
 
 학습에 쓰지 않은 에피소드를 Cyclo와 같은 경로(저장된 전처리 → `select_action` → 후처리)로 돌려, 관절별 평균 오차(°), 그리퍼 오차, 행동 묶음 계산 시간을 보인다. 관절 순서·정규화·카메라 이름이 틀리면 여기서 드러난다. 열린 고리 오차라 성공률을 대신하지 않는다.
 
@@ -86,6 +93,33 @@ Cyclo는 모델의 카메라 키가 모두 로봇 카메라(`top`, `side`)와 �
 3. Model `ACT` 또는 `SmolVLA`, Policy Path `/workspace/model/lerobot/<내보낸 폴더>`. SmolVLA는 Task Instruction에 녹화 때와 같은 문장
 4. 3D Sim Deploy로 먼저 보고, Real Robot Deploy는 관문의 이동량 제한을 켠 채 Slow Start로
 
+조작판(`./omx panel`)의 추론 영역에서도 같은 순서로 한다(worker 켜기 → 모델·정책 → 3D 시뮬레이션 → 실제 팔).
+
+### 줄인 영상으로 학습한 ACT
+
+Cyclo는 카메라 영상(640×480)을 그대로 모델에 넣는다. `<cyclo_intelligence>/cyclo_brain/policy/lerobot/configs/inference_inputs/act.yaml`을 다음으로 바꾸면 LOAD할 때 체크포인트 크기로 줄인다(`resize_dataset.py`와 같은 area 축소). 카메라 크기로 학습한 ACT에는 아무것도 바뀌지 않는다. Cyclo 저장소의 파일이라 Cyclo를 다시 받으면 다시 적는다.
+
+```yaml
+preprocessing:
+  images:
+    - resize:
+        size: checkpoint
+        backend: opencv
+        interpolation: area
+```
+
+### 관절 범위 밖 행동
+
+리더 시연의 2·3번 관절 목표는 팔로워가 갈 수 없는 곳(쉬는 자세의 모터 한계 너머)까지 간다. 녹화 때 팔로워는 한계에서 멈춰 있었다. 이것을 배운 정책도 같은 값을 내므로 `configs/dual_arm.yaml`에 `out_of_range: clamp`를 두어 관문이 범위 끝으로 잘라 보내게 한다(기본 `reject`는 그 스텝을 버려 팔이 멈칫거린다). `limits`는 시연에서 팔로워가 실제로 닿은 범위로 정한다.
+
+### LeRobot worker 이미지
+
+추론에는 `robotis/lerobot-zenoh:1.4.2-amd64`가 있어야 한다. RTX 50 계열은 `GPU_ARCH=blackwell`로 빌드한다(`cd <cyclo_intelligence> && GPU_ARCH=blackwell ./docker/container.sh build-policy lerobot`, 약 15분, 47 GB). Docker Compose v5에서는 이 명령이 `--allow=network.host`를 물으며 멈춘다. 그때는 같은 인자로 `docker buildx build --network host --allow network.host --load -f cyclo_brain/policy/lerobot/Dockerfile.amd64 -t robotis/lerobot-zenoh:1.4.2-amd64 --build-arg GPU_ARCH=blackwell ...`를 직접 실행한다(`container.sh`의 `prepare_lerobot_build_metadata`가 만드는 `--build-arg`도 함께 준다).
+
+### 첫 결과 (2026-12-05)
+
+`towel_t1` 시연 50개(20초, 15 fps) 중 48개(11, 27번은 접은 뒤 사람이 다시 펼쳐 뺌), 320×240, ACT 배치 8, 40,000스텝(약 41분). 평가 에피소드 46~49 오프라인 오차: 묶음 예측 7.5°, 매 프레임 예측 3.3°, 기준선 1.8°. 실제 팔에서 반 접기 추론에 성공했다.
+
 ## 남은 확인
 
 - Cyclo 변환 결과의 state/action 성분 이름이 `left_joint1` … 인지(실제 녹화 첫 에피소드, `PLAN.md` 3단계 6번)
@@ -101,4 +135,5 @@ Cyclo는 모델의 카메라 키가 모두 로봇 카메라(`top`, `side`)와 �
 | `train.py` | 데이터셋 검사 + `lerobot-train` |
 | `offline_eval.py` | 학습에 쓰지 않은 에피소드로 열린 고리 평가 |
 | `export_cyclo.py` | Cyclo 추론용 체크포인트 내보내기 |
+| `resize_dataset.py` | 영상을 줄인 데이터셋 복사본(학습 시간 단축) |
 | `test/test_learning.py` | 단위 시험 (`python3 -m unittest learning/test/test_learning.py`) |

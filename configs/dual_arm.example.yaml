@@ -3,6 +3,10 @@
 # 단위: rad, rad/스텝, 초. pose.tolerance_deg 만 도.
 
 # 관절별 [하한, 상한] rad. 두 팔에 같이 쓴다. 팔마다 다르면 left:, right: 아래에 같은 형식으로 적는다.
+# 범위 밖 정책 목표: reject(기본, 그 스텝을 버림) 또는 clamp(범위 끝으로 잘라 보냄).
+# 리더 시연으로 학습한 정책은 팔로워가 갈 수 없는 목표를 낼 수 있다. 그때 clamp.
+# out_of_range: clamp
+
 limits:
   joint1: [-1.5708, 1.5708]      # 1번 관절 검사의 ±90°
   joint2: [-1.81, 1.60]          # 2번 모터 Min/Max Position Limit 830, 3129 안쪽

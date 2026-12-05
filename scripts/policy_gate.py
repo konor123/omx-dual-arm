@@ -182,8 +182,14 @@ def validate_step(
     left: tuple[Sequence[str], Sequence[Any]] | None,
     right: tuple[Sequence[str], Sequence[Any]] | None,
     joint_limits: Mapping[str, Sequence[tuple[float, float]]],
+    clamp: bool = False,
 ) -> tuple[dict[str, list[float]] | None, str | None]:
-    """Validate both arms of a policy step against joint names, finiteness, and limits."""
+    """Validate both arms of a policy step against joint names, finiteness, and limits.
+
+    clamp=True moves an out-of-range target to the nearest limit instead of
+    rejecting the step (out_of_range: clamp in configs/dual_arm.yaml). Missing
+    joints and non-finite values are rejected either way.
+    """
     if left is None or right is None:
         missing = [arm for arm, bundle in (('left', left), ('right', right)) if bundle is None]
         return None, f'양팔 목표 중 누락된 묶음이 있습니다: {", ".join(missing)}'
@@ -204,7 +210,9 @@ def validate_step(
         limits = joint_limits[arm]
         for idx, (val, (low, high)) in enumerate(zip(ordered, limits)):
             joint = JOINTS[idx]
-            if val < low or val > high:
+            if clamp and (val < low or val > high):
+                ordered[idx] = min(max(val, low), high)
+            elif val < low or val > high:
                 return (
                     None,
                     f'{arm} {joint} 목표({val:.4f} rad)가 허용 범위 [{low:.4f}, {high:.4f}]를 벗어났습니다.',
@@ -328,7 +336,11 @@ class PolicyGate:
         image_timeout_s: float,
         monitor_timeout_s: float,
         output_prefixed: bool = False,
+        out_of_range: str = 'reject',
     ) -> None:
+        if out_of_range not in OUT_OF_RANGE:
+            raise ValueError(f'out_of_range는 {", ".join(OUT_OF_RANGE)} 중 하나여야 합니다: {out_of_range!r}')
+        self.out_of_range = out_of_range
         self.joint_limits = normalize_joint_limits(joint_limits)
         self.max_step = normalize_max_step(max_step)
         self.state_timeout_s = _positive_float(state_timeout_s, 'state_timeout_s')
@@ -627,7 +639,7 @@ class PolicyGate:
         if not is_ready:
             return StepDecision(False, None, f'초기 입력 대기 중: {", ".join(missing)}')
 
-        parsed, err = validate_step(left, right, self.joint_limits)
+        parsed, err = validate_step(left, right, self.joint_limits, clamp=self.out_of_range == 'clamp')
         if parsed is None:
             return StepDecision(False, None, err)
 
@@ -679,6 +691,10 @@ class PolicyGate:
 
 DEFAULT_CONFIG = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))),
                               'configs', 'dual_arm.yaml')
+# Optional. reject (default): a step with a target outside limits is dropped.
+# clamp: the target is moved to the limit. For policies trained on leader actions that
+# went past what the follower can reach (the follower stopped at its limit while recording).
+OUT_OF_RANGE = ('reject', 'clamp')
 _SECTIONS = {
     'limits': None,
     'max_step': None,
@@ -701,13 +717,17 @@ def load_config(path: str = DEFAULT_CONFIG) -> dict[str, Any]:
             raise ValueError(f'{os.path.basename(path)} 을 읽지 못했습니다: {exc}') from exc
     if not isinstance(data, Mapping):
         raise ValueError(f'{os.path.basename(path)} 의 최상위는 매핑이어야 합니다.')
-    unknown = [k for k in data if k not in _SECTIONS]
+    unknown = [k for k in data if k not in _SECTIONS and k != 'out_of_range']
     missing = [k for k in _SECTIONS if k not in data]
     if unknown or missing:
         raise ValueError(f'{os.path.basename(path)}: 알 수 없는 항목 {unknown}, 빠진 항목 {missing}')
     normalize_joint_limits(data['limits'])
     normalize_max_step(data['max_step'])
-    config: dict[str, Any] = {'limits': data['limits'], 'max_step': data['max_step']}
+    out_of_range = data.get('out_of_range', 'reject')
+    if out_of_range not in OUT_OF_RANGE:
+        raise ValueError(f'out_of_range 는 {", ".join(OUT_OF_RANGE)} 중 하나입니다: {out_of_range!r}')
+    config: dict[str, Any] = {'limits': data['limits'], 'max_step': data['max_step'],
+                              'out_of_range': out_of_range}
     for section, keys in _SECTIONS.items():
         if keys is None:
             continue
@@ -834,7 +854,8 @@ class GateNode:  # pragma: no cover - needs ROS and the Cyclo interfaces package
         self.gate = PolicyGate(
             joint_limits=config['limits'], max_step=config['max_step'],
             state_timeout_s=timeouts['state_s'], image_timeout_s=timeouts['image_s'],
-            monitor_timeout_s=timeouts['monitor_s'])
+            monitor_timeout_s=timeouts['monitor_s'],
+            out_of_range=config.get('out_of_range', 'reject'))
         self.settings = config['gate']
         self.pairer = StepPairer(self.settings['pair_window_s'])
         self.trial = 0

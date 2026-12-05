@@ -294,5 +294,43 @@ class PolicyGateTest(unittest.TestCase):
         self.assertFalse(gate.stopped)
 
 
+class OutOfRangeClamp(unittest.TestCase):
+    """out_of_range: clamp moves a target past a limit onto the limit instead of dropping the step."""
+
+    def make(self, mode):
+        gate = PolicyGate(joint_limits=JOINT_LIMITS, max_step=MAX_STEP, state_timeout_s=0.5,
+                          image_timeout_s=0.5, monitor_timeout_s=3.0, out_of_range=mode)
+        gate.start_trial(0.0)
+        # rest pose at the joint2 limit, as the follower was while recording
+        feed_ready(gate, 0.0, [0.0, -1.85, 1.6, 0.4, 0.0, 0.0], [0.0, -1.85, 1.6, 0.4, 0.0, 0.0])
+        return gate
+
+    def test_reject_drops_step(self):
+        gate = self.make('reject')
+        step = (JOINTS, [0.0, -2.1, 1.6, 0.4, 0.0, 0.0])
+        decision = gate.submit_step(step, step, 0.01)
+        self.assertFalse(decision.accepted)
+
+    def test_clamp_sends_limit(self):
+        gate = self.make('clamp')
+        step = (JOINTS, [0.0, -2.1, 1.9, 0.4, 0.0, 0.0])
+        decision = gate.submit_step(step, step, 0.01)
+        self.assertTrue(decision.accepted)
+        names, values = decision.targets['left']
+        self.assertAlmostEqual(values[1], -1.87)   # joint2 lower limit (within max_step of -1.85)
+        self.assertAlmostEqual(values[2], 1.68)    # joint3 upper limit
+
+    def test_clamp_still_rejects_non_finite(self):
+        gate = self.make('clamp')
+        step = (JOINTS, [0.0, float('nan'), 1.6, 0.4, 0.0, 0.0])
+        decision = gate.submit_step(step, step, 0.01)
+        self.assertFalse(decision.accepted)
+
+    def test_unknown_mode_refused(self):
+        with self.assertRaises(ValueError):
+            PolicyGate(joint_limits=JOINT_LIMITS, max_step=MAX_STEP, state_timeout_s=0.5,
+                       image_timeout_s=0.5, monitor_timeout_s=3.0, out_of_range='ignore')
+
+
 if __name__ == '__main__':
     unittest.main()
