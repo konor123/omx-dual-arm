@@ -1,0 +1,216 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OMX 조작판</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">OMX 조작판</div>
+  <nav class="tabs" role="tablist">
+    <button role="tab" data-tab="drive" aria-selected="true">조종</button>
+    <button role="tab" data-tab="learn" aria-selected="false">학습</button>
+  </nav>
+  <div class="chips" id="chips"></div>
+  <a class="cyclo" id="cyclo-link" href="#" target="_blank" rel="noopener">녹화·추론 (Cyclo) ↗</a>
+</header>
+
+<main>
+<!-- ============================================================ 조종 -->
+<section id="tab-drive" class="tab">
+  <div class="drive">
+    <div class="col-main">
+      <div class="cams" id="cams"></div>
+      <div class="banner" id="banner" hidden></div>
+      <div class="arms" id="arms"></div>
+      <div class="row2">
+        <div class="card" id="guard-card">
+          <h3>충돌 방지</h3>
+          <div id="guard"></div>
+        </div>
+        <div class="card" id="monitor-card">
+          <h3>모터 상태</h3>
+          <div id="monitor"></div>
+        </div>
+      </div>
+      <div class="card">
+        <h3>사건 <span class="sub">충돌 방지 판정 · 모터 경보 · 정책 명령 관문</span></h3>
+        <ol class="events" id="events"></ol>
+      </div>
+    </div>
+
+    <aside class="col-side">
+      <div class="card">
+        <h3>켜기</h3>
+        <div class="field">
+          <div class="label">세트</div>
+          <div class="checks" id="start-sets"></div>
+        </div>
+        <div class="field">
+          <div class="label">조종</div>
+          <label class="radio"><input type="radio" name="mode" value="leader" checked> 리더로 조종 (시연·녹화)</label>
+          <label class="radio"><input type="radio" name="mode" value="follower"> 팔로워만 (모델 실행·자세 이동)</label>
+        </div>
+        <div class="field">
+          <label class="check"><input type="checkbox" id="opt-guard"> 충돌 방지 <span class="hint">두 세트일 때</span></label>
+          <label class="check"><input type="checkbox" id="opt-ui" checked> Cyclo 웹 화면 켜기</label>
+          <label class="check"><input type="checkbox" id="opt-monitor" checked> 모터 상태 기록</label>
+        </div>
+        <button class="btn primary wide" id="btn-start">켜기</button>
+        <div class="tools">
+          <button class="btn" id="btn-cameras">카메라만 켜기</button>
+          <button class="btn" id="btn-joints">관절 값 읽기</button>
+        </div>
+      </div>
+
+      <div class="card" id="pose-card">
+        <h3>자세 <span class="sub">configs/poses.yaml</span></h3>
+        <div class="poses" id="poses"></div>
+        <p class="hint" id="pose-hint"></p>
+      </div>
+
+      <div class="card stop-card">
+        <button class="btn danger wide big" id="btn-stop">모두 끄기</button>
+        <p class="hint">급할 때는 팔로워의 12 V 플러그를 뽑습니다.</p>
+      </div>
+
+      <div class="card">
+        <h3>출력 <span class="sub" id="job-label"></span></h3>
+        <pre class="console" id="console"></pre>
+        <div class="tools">
+          <button class="btn" id="btn-interrupt" disabled>중단 (Ctrl + C)</button>
+          <span class="job-state" id="job-state"></span>
+        </div>
+      </div>
+    </aside>
+  </div>
+</section>
+
+<!-- ============================================================ 학습 -->
+<section id="tab-learn" class="tab" hidden>
+  <div class="learn">
+    <div class="col-side">
+      <div class="card">
+        <div class="seg" role="tablist" id="learn-kinds">
+          <button data-kind="train" aria-selected="true">학습</button>
+          <button data-kind="eval" aria-selected="false">평가</button>
+          <button data-kind="export" aria-selected="false">내보내기</button>
+          <button data-kind="synth" aria-selected="false">시험 데이터</button>
+        </div>
+
+        <form class="lform" data-kind="train">
+          <label>정책
+            <select name="policy" id="f-policy"></select>
+          </label>
+          <label>데이터셋
+            <select name="dataset" class="ds-select"></select>
+          </label>
+          <label>모델 이름 <span class="hint">model/lerobot/ 아래 폴더</span>
+            <input name="name" id="f-name" autocomplete="off" pattern="[A-Za-z0-9][A-Za-z0-9_.\-]*">
+          </label>
+          <div class="grid3">
+            <label>스텝 <input name="steps" type="number" min="1" id="f-steps"></label>
+            <label>배치 <input name="batch_size" type="number" min="1" id="f-batch"></label>
+            <label>평가용 에피소드 <input name="val_episodes" type="number" min="0" value="0"></label>
+          </div>
+          <p class="hint" id="f-policy-note"></p>
+          <button class="btn primary wide" type="submit">학습 시작</button>
+        </form>
+
+        <form class="lform" data-kind="eval" hidden>
+          <label>체크포인트
+            <select name="model" class="ck-select"></select>
+          </label>
+          <label>데이터셋
+            <select name="dataset" class="ds-select"></select>
+          </label>
+          <p class="hint">학습에 쓰지 않은 에피소드로 관절별 평균 오차와 계산 시간을 봅니다. 현재 상태를 그대로 내는 기준선과 함께 나옵니다.</p>
+          <button class="btn primary wide" type="submit">평가 시작</button>
+        </form>
+
+        <form class="lform" data-kind="export" hidden>
+          <label>체크포인트
+            <select name="model" class="ck-select" id="f-export-model"></select>
+          </label>
+          <label>내보낼 이름 <span class="hint">model/lerobot/ 아래 폴더</span>
+            <input name="name" id="f-export-name" autocomplete="off">
+          </label>
+          <p class="hint">Cyclo 추론의 카메라 이름(top, side)에 맞춘 모델을 만듭니다. Inference의 Policy Path에 그 폴더를 넣습니다.</p>
+          <button class="btn primary wide" type="submit">내보내기</button>
+        </form>
+
+        <form class="lform" data-kind="synth" hidden>
+          <label>데이터셋 이름 <span class="hint">lerobot/ 아래 폴더</span>
+            <input name="name" value="omx_dual_synth_t1" autocomplete="off">
+          </label>
+          <div class="grid3">
+            <label>에피소드 <input name="episodes" type="number" min="1" value="40"></label>
+            <label>과제 <select name="task" id="f-task"></select></label>
+          </div>
+          <p class="hint">팔 없이 학습 경로를 확인하는 데이터입니다. 관절 값은 근사값이라 이 데이터로 학습한 모델은 실제 팔로 보내지 않습니다.</p>
+          <button class="btn primary wide" type="submit">만들기</button>
+        </form>
+      </div>
+
+      <div class="card">
+        <h3>GPU</h3>
+        <div id="gpu"></div>
+      </div>
+    </div>
+
+    <div class="col-main">
+      <div class="card" id="ljob-card">
+        <h3><span id="ljob-title">작업</span> <span class="pill" id="ljob-pill"></span></h3>
+        <div class="ljob-cmd" id="ljob-cmd"></div>
+        <div class="progress" id="ljob-progress" hidden>
+          <div class="bar"><div class="fill" id="ljob-fill"></div></div>
+          <div class="ptext" id="ljob-ptext"></div>
+        </div>
+        <div class="chart" id="loss-chart" hidden>
+          <div class="chart-title">학습 손실 (loss)</div>
+          <div class="chart-wrap">
+            <canvas id="loss-canvas"></canvas>
+            <div class="tip" id="loss-tip" hidden></div>
+          </div>
+        </div>
+        <pre class="console tall" id="ljob-log"></pre>
+        <div class="tools">
+          <button class="btn" id="btn-lstop" disabled>학습 작업 중단</button>
+          <span class="hint" id="ljob-note"></span>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>데이터셋 <span class="sub">Cyclo 작업 폴더의 lerobot/, dataset/</span></h3>
+        <div class="table-wrap"><table id="ds-table"></table></div>
+      </div>
+      <div class="card">
+        <h3>모델 <span class="sub">model/lerobot/ · 경로는 Inference의 Policy Path</span></h3>
+        <div class="table-wrap"><table id="model-table"></table></div>
+      </div>
+      <div class="card">
+        <h3>작업 기록</h3>
+        <div class="table-wrap"><table id="jobs-table"></table></div>
+      </div>
+    </div>
+  </div>
+</section>
+</main>
+
+<dialog id="confirm">
+  <form method="dialog">
+    <h3 id="confirm-title"></h3>
+    <div id="confirm-body"></div>
+    <div class="dialog-buttons">
+      <button class="btn" value="cancel">그만두기</button>
+      <button class="btn primary" value="ok" id="confirm-ok">계속</button>
+    </div>
+  </form>
+</dialog>
+<div class="toast" id="toast" hidden></div>
+
+<script src="/static/app.js"></script>
+</body>
+</html>

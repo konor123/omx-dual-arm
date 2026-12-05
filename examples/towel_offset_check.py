@@ -12,14 +12,14 @@ c1: for the eight corners of (dx +-X, dy +-Y, theta +-T), the steepest pitch tha
     within +-45 deg, and which arm can drag the middle of the near long edge back to its
     marked point along a straight line at the mat with the gripper vertical.
 
-    python3 examples/towel_offset_check.py c0
+    python3 examples/towel_offset_check.py c0 --step 1
     python3 examples/towel_offset_check.py c1 --c1-offset 60 30 30
 """
 import argparse
 import math
 from itertools import product
 
-from towel_layout import MAT_Z, Layout
+from towel_layout import MAT_Z, Layout, pitch_list
 
 
 def world(lay, u, v, dx, dy, theta):
@@ -104,15 +104,16 @@ def c1(lay, offset):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('check', choices=('c0', 'c1'))
-    parser.add_argument('--spacing', type=float, default=300.0)
+    parser.add_argument('--spacing', type=float, default=270.0)
     parser.add_argument('--width', type=float, default=300.0)
-    parser.add_argument('--depth', type=float, default=200.0)
+    parser.add_argument('--depth', type=float, default=215.0)
     parser.add_argument('--near-y', type=float, default=150.0)
     parser.add_argument('--inset', type=float, default=30.0)
     parser.add_argument('--grasp', type=float, default=15.0)
+    parser.add_argument('--step', type=float, default=5.0, help='gripper pitch step in degrees (must divide 90)')
     parser.add_argument('--c1-offset', type=float, nargs=3, default=(60.0, 30.0, 30.0), metavar=('DX', 'DY', 'THETA'))
     a = parser.parse_args()
-    lay = Layout(a.spacing, a.width, a.depth, a.near_y, a.inset, a.grasp)
+    lay = Layout(a.spacing, a.width, a.depth, a.near_y, a.inset, a.grasp, pitch_list(a.step))
     print(f'Spacing {a.spacing:.0f}, towel {a.width:.0f} x {a.depth:.0f}, marked near edge y {a.near_y:.0f}, '
           f'grasp inset {a.inset:.0f}, grasp depth {a.grasp:.0f}')
     if a.check == 'c0':

@@ -32,10 +32,12 @@ usage() {
   guard            팔로워의 위치와 두 팔 사이 간격을 보여 준다 (팔이 꺼진 상태에서 configs/guard.yaml 확인)
   joints [세트...] 팔이 꺼진 상태에서 네 팔의 관절 값과 공급 전압을 읽기만 해서 보여 준다
   monitor          모터 상태 기록을 지켜본다. 경보와 기록 끊김을 크게 알린다 (구동 중 터미널 앞에 띄워 둔다)
-  pose <이름>      두 팔로워를 configs/poses.yaml 의 자세(start, end, wait)로 한 팔씩 옮긴다 (--no-leader 로 켠 뒤)
+  pose <이름>      두 팔로워를 configs/poses.yaml 의 자세(start, end, wait)로 한 팔씩 옮긴다 (--no-leader --guard 로 켠 뒤)
+  cameras          팔 없이 Zenoh와 카메라만 켠다 (카메라 위치 맞추기). 끌 때는 ./omx stop
+  panel            브라우저 조작판을 연다: 켜기·끄기·자세, 실시간 카메라와 관절, 학습 (ui/README.md)
 
 start 옵션: --no-leader (리더 없이 팔로워만. 학습한 모델로 움직일 때)
-           --no-guard  (충돌 방지 끔. 두 팔이 부딪혀도 막지 않는다)
+           --guard     (두 세트일 때 충돌 방지를 켠다. configs/guard.yaml 필요. 기본은 꺼짐이고 ./omx pose 는 켰을 때만 된다)
             --no-ui (웹 화면 생략)  -y (확인 질문 생략)
             --no-monitor (모터 상태 기록을 켜지 않는다. 기록이 제어 주기에 주는 영향을 잴 때만)
 pose 옵션:  -y (확인 질문 생략)  --poses-file <컨테이너 안 경로> (시험용)
@@ -99,6 +101,17 @@ confirm() {
 
 # ---------------------------------------------------------------- setup
 
+# GPU_ARCH for the Cyclo images. Blackwell cards (compute capability 10 and up, such as the
+# RTX 50 series) need blackwell: the default model image's PyTorch has no kernels for them.
+# The Cyclo container keeps the value it was created with and passes it to the model image
+# builds started from the web screen. A GPU_ARCH already set in the shell wins.
+gpu_arch() {
+    [ -n "${GPU_ARCH:-}" ] && { echo "$GPU_ARCH"; return; }
+    local cap
+    cap="$(nvidia-smi --query-gpu=compute_cap --format=csv,noheader 2>/dev/null | head -n 1 | cut -d. -f1 | tr -dc '0-9')"
+    if [ -n "$cap" ] && [ "$cap" -ge 10 ]; then echo blackwell; else echo default; fi
+}
+
 apply_robot_patches() {   # applies patches/open_manipulator to the robot software once, then rebuilds what changed
     local p built=""
     for p in "$REPO"/patches/open_manipulator/*.patch; do
@@ -142,6 +155,9 @@ cmd_setup() {
     apply_robot_patches
 
     say "[3/5] Cyclo Intelligence"
+    local arch now
+    arch="$(gpu_arch)"
+    [ "$arch" = default ] || say "  GPU_ARCH=$arch 로 Cyclo를 시작합니다."
     if [ ! -d "$CYCLO_DIR" ]; then
         command -v curl >/dev/null || die "curl이 없습니다: sudo apt install curl"
         curl -fsSL https://raw.githubusercontent.com/ROBOTIS-GIT/cyclo_intelligence/main/install.sh | bash \
@@ -149,7 +165,12 @@ cmd_setup() {
     fi
     (cd "$CYCLO_DIR" && git submodule update --init -- \
         cyclo_brain/sdk/zenoh_ros2_sdk cyclo_brain/policy/lerobot/lerobot) || die "모델 소스를 받지 못했습니다."
-    running "$CYCLO" || (cd "$CYCLO_DIR" && ./docker/container.sh start) || die "Cyclo 컨테이너를 시작하지 못했습니다."
+    running "$CYCLO" || (cd "$CYCLO_DIR" && GPU_ARCH="$arch" ./docker/container.sh start) || die "Cyclo 컨테이너를 시작하지 못했습니다."
+    now="$(cexec printenv GPU_ARCH 2>/dev/null)"
+    if [ "${now:-default}" != "$arch" ]; then
+        warn "  Cyclo 컨테이너의 GPU_ARCH가 ${now:-default}입니다. 이 PC에는 $arch 가 맞습니다. 웹 화면에서 모델 이미지를 빌드하기 전에"
+        warn "  팔과 웹 화면을 끄고(./omx stop) 다음으로 컨테이너를 다시 만드세요: cd $CYCLO_DIR && GPU_ARCH=$arch ./docker/container.sh start"
+    fi
 
     say "[4/5] 설정 확인"
     running "$ROBOT" || die "로봇 컨테이너가 실행 중이 아닙니다."
@@ -160,6 +181,10 @@ cmd_setup() {
     say "[5/5] 그래픽 카드"
     if docker info 2>/dev/null | grep -i runtimes | grep -q nvidia; then
         say "  NVIDIA 런타임이 있습니다."
+        if [ "$arch" != default ]; then
+            say "  학습 모델 이미지를 터미널에서 빌드할 때도 같은 값을 줍니다(이미지 이름이 같아 빠뜨려도 알리지 않습니다):"
+            say "  cd $CYCLO_DIR && GPU_ARCH=$arch ./docker/container.sh build-policy lerobot"
+        fi
     else
         say "  NVIDIA 런타임이 없습니다. 녹화는 되지만 학습과 추론을 하려면 공식 Training 문서 1번을 따르세요:"
         say "  https://docs.robotis.com/docs/systems/omx/imitation_learning/model_training"
@@ -209,7 +234,16 @@ start_zenoh() {
 }
 
 start_cameras() {   # starts every camera in configs/sets.yaml with its settings; ends ./omx start on a problem
-    local name device list
+    local name device list i
+    if [ "$(count "$ROBOT" '^usb_cam_node_ex')" -gt 0 ]; then
+        say "  켜져 있던 카메라를 끄고 다시 켭니다."
+        stop_cameras
+        for i in $(seq 1 10); do
+            [ "$(count "$ROBOT" '^usb_cam_node_ex')" -gt 0 ] || break
+            sleep 1
+        done
+        [ "$(count "$ROBOT" '^usb_cam_node_ex')" -gt 0 ] && die "켜져 있던 카메라가 꺼지지 않았습니다. ./omx stop 뒤에 다시 실행하세요. 팔은 켜지 않았습니다."
+    fi
     list="$(rexec python3 "$IN/scripts/camera.py" list)" \
         || die "configs/sets.yaml 의 카메라 설정을 읽지 못했습니다. 팔은 켜지 않았습니다."
     while read -r name device; do
@@ -262,13 +296,14 @@ start_failed() {   # ends ./omx start when the launch log shows a failure
 }
 
 cmd_start() {
-    local ui=1 leader=1 monitor=1 guard=1 sets=() arg
+    local ui=1 leader=1 monitor=1 guard=0 sets=() arg
     for arg in "$@"; do
         case "$arg" in
             --no-ui) ui=0 ;;
             --no-monitor) monitor=0 ;;
             --no-leader) leader=0 ;;
-            --no-guard) guard=0 ;;
+            --guard) guard=1 ;;
+            --no-guard) guard=0 ;;   # the default; still taken
             -y) ASSUME_YES=1 ;;
             -*) die "모르는 옵션: $arg" ;;
             *) sets+=("$arg") ;;
@@ -284,12 +319,12 @@ cmd_start() {
     selected="$(echo "$names" | paste -sd, -)"
     count_sets="$(echo "$names" | wc -l)"
     if [ "$count_sets" -gt 1 ] && [ "$guard" = 0 ]; then
-        warn "충돌 방지: 꺼짐 (--no-guard). 두 팔이 서로 부딪혀도 아무것도 막지 않습니다."
+        warn "충돌 방지: 꺼짐 (기본). 두 팔이 서로 부딪혀도 아무것도 막지 않습니다. 켜려면 --guard"
         warn "  ./omx pose 는 충돌 방지가 있어야 동작하므로 쓸 수 없습니다."
         confirm "두 팔이 부딪힐 수 있는 자리에서는 손을 비상 정지(./omx stop)에 두세요."
     elif [ "$count_sets" -gt 1 ]; then
         [ -f "$REPO/configs/guard.yaml" ] \
-            || die "두 세트 이상을 켜려면 configs/guard.yaml 이 있어야 합니다. configs/guard.example.yaml 을 복사해 팔로워가 선 자리를 적으세요 (README의 '충돌 방지')."
+            || die "--guard 로 두 세트 이상을 켜려면 configs/guard.yaml 이 있어야 합니다. configs/guard.example.yaml 을 복사해 팔로워가 선 자리를 적으세요 (README의 '충돌 방지')."
         config guard-check $names || die "configs/guard.yaml 을 고친 뒤 다시 시작하세요 (README의 '충돌 방지')."
         say "충돌 방지: 켜짐 (configs/guard.yaml)"
     fi
@@ -489,6 +524,30 @@ cmd_monitor() {
     fi
 }
 
+# ---------------------------------------------------------------- cameras, panel
+
+cmd_cameras() {
+    need_robot
+    [ "$MOCK" = 1 ] && die "가상 하드웨어에는 카메라가 없습니다."
+    arms_up && die "팔이 켜져 있어 카메라도 이미 켜져 있습니다."
+    sync_repo
+    say "Zenoh"
+    start_zenoh
+    say "카메라"
+    start_cameras
+    say "카메라를 켰습니다. 영상은 ./omx panel 에서 봅니다. 팔을 켤 때는 그대로 ./omx start (카메라를 다시 켭니다), 끌 때는 ./omx stop"
+}
+
+cmd_panel() {
+    command -v python3 >/dev/null || die "python3 가 없습니다."
+    python3 -c 'import yaml' 2>/dev/null || die "PyYAML 이 없습니다: sudo apt install python3-yaml"
+    local url="http://localhost:${OMX_PANEL_PORT:-7090}"
+    if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && command -v xdg-open >/dev/null; then
+        (sleep 1; xdg-open "$url" >/dev/null 2>&1) &
+    fi
+    exec python3 "$REPO/ui/server.py" "$@"
+}
+
 # ---------------------------------------------------------------- ui
 
 cmd_ui() {
@@ -598,10 +657,10 @@ cmd_pose() {
     done
     [ "${#args[@]}" -gt 0 ] || die "사용법: ./omx pose <자세 이름>. 자세는 configs/poses.yaml 의 start, end, wait 입니다."
     need_robot
-    arms_up || die "팔이 꺼져 있습니다. ./omx start --no-leader 로 두 세트를 켠 뒤 실행하세요."
+    arms_up || die "팔이 꺼져 있습니다. ./omx start --no-leader --guard 로 두 세트를 켠 뒤 실행하세요."
     env="$(rexec cat "$RUN/start.env" 2>/dev/null)"
-    echo "$env" | grep -qx 'LEADER=1' && die "리더가 연결돼 있습니다. ./omx stop 뒤 ./omx start --no-leader 로 켜세요."
-    echo "$env" | grep -qx 'GUARD=0' && die "충돌 방지가 꺼져 있어(--no-guard) 자세 이동을 할 수 없습니다. ./omx stop 뒤 --no-guard 없이 켜세요."
+    echo "$env" | grep -qx 'LEADER=1' && die "리더가 연결돼 있습니다. ./omx stop 뒤 ./omx start --no-leader --guard 로 켜세요."
+    echo "$env" | grep -qx 'GUARD=0' && die "충돌 방지가 꺼져 있어 자세 이동을 할 수 없습니다. ./omx stop 뒤 ./omx start --no-leader --guard 로 켜세요."
     sync_repo
     local confirm=--confirm
     { echo "$env" | grep -qx 'MOCK=1' || [ "${ASSUME_YES:-0}" = 1 ]; } && confirm=""
@@ -656,6 +715,8 @@ cmd_stop() {
     fi
     if running "$ROBOT"; then
         rexec pkill -INT -f 'scripts/pose\.py' 2>/dev/null
+        # The panel's read-only ROS view (scripts/ui_bridge.py); the panel starts it again with Zenoh.
+        rexec sh -c "pkill -INT -f '$RUN/ui_bridge[.]py'; rm -f $RUN/ui_bridge.pid $RUN/ui_bridge.key" 2>/dev/null
         stop_pid "$ROBOT" "$RUN/monitor.pid"
         stop_cameras
         stop_pid "$ROBOT" "$RUN/launch.pid"
@@ -721,6 +782,8 @@ main() {
         joints) shift; cmd_joints "$@" ;;
         monitor) shift; cmd_monitor "$@" ;;
         pose)   shift; cmd_pose "$@" ;;
+        cameras) shift; cmd_cameras "$@" ;;
+        panel)  shift; cmd_panel "$@" ;;
         ""|help|-h|--help) usage ;;
         *) warn "모르는 명령: $1"; usage; return 1 ;;
     esac

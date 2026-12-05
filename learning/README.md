@@ -79,9 +79,9 @@ Cyclo는 모델의 카메라 키가 모두 로봇 카메라(`top`, `side`)와 �
 
 ## 5. 실제 팔 추론
 
-`single-arm-il/README.md`의 추론 절차를 양팔로 한다. 정책 명령은 관문과 충돌 방지를 거친다.
+`single-arm-il/README.md`의 추론 절차를 양팔로 한다. 정책 명령은 관문을 거치고, `--guard`로 켜면 충돌 방지도 거친다.
 
-1. `./omx start --no-leader` (두 세트, 팔로워만), `./omx pose start`로 시작 자세
+1. `./omx start --no-leader --guard` (두 세트, 팔로워만, 충돌 방지 켬), `./omx pose start`로 시작 자세(`./omx pose`는 충돌 방지를 켰을 때만 된다)
 2. 웹 화면에서 `omx_dual`, Set Robot Type, Inference
 3. Model `ACT` 또는 `SmolVLA`, Policy Path `/workspace/model/lerobot/<내보낸 폴더>`. SmolVLA는 Task Instruction에 녹화 때와 같은 문장
 4. 3D Sim Deploy로 먼저 보고, Real Robot Deploy는 관문의 이동량 제한을 켠 채 Slow Start로
