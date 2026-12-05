@@ -1,0 +1,35 @@
+orchestrator:
+  ros__parameters:
+    omx_left:
+      robot_name: OMX left
+      urdf_path: urdf/omx_f.urdf
+      observation:
+        images:
+          camera1:
+            topic: /camera1/image_raw/compressed
+            msg_type: sensor_msgs/msg/CompressedImage
+        state:
+          arm:
+            topic: /left/joint_states
+            msg_type: sensor_msgs/msg/JointState
+            joint_names:
+            - joint1
+            - joint2
+            - joint3
+            - joint4
+            - joint5
+            - gripper_joint_1
+      action:
+        arm:
+          topic: /left/leader/joint_trajectory
+          msg_type: trajectory_msgs/msg/JointTrajectory
+          joint_names:
+          - joint1
+          - joint2
+          - joint3
+          - joint4
+          - joint5
+          - gripper_joint_1
+      recording:
+        extra_topics:
+        - /tf
