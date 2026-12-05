@@ -34,7 +34,7 @@ usage() {
   monitor          모터 상태 기록을 지켜본다. 경보와 기록 끊김을 크게 알린다 (구동 중 터미널 앞에 띄워 둔다)
   pose <이름>      두 팔로워를 configs/poses.yaml 의 자세(start, end, wait)로 한 팔씩 옮긴다 (--no-leader --guard 로 켠 뒤)
   cameras          팔 없이 Zenoh와 카메라만 켠다 (카메라 위치 맞추기). 끌 때는 ./omx stop
-  panel            브라우저 조작판을 연다: 켜기·끄기·자세, 실시간 카메라와 관절, 학습 (ui/README.md)
+  panel            브라우저 조작판을 연다: 켜기·끄기·자세, 실시간 카메라와 관절, 녹화·변환·학습·추론 (ui/README.md)
 
 start 옵션: --no-leader (리더 없이 팔로워만. 학습한 모델로 움직일 때)
            --guard     (두 세트일 때 충돌 방지를 켠다. configs/guard.yaml 필요. 기본은 꺼짐이고 ./omx pose 는 켰을 때만 된다)
@@ -541,7 +541,7 @@ cmd_cameras() {
 cmd_panel() {
     command -v python3 >/dev/null || die "python3 가 없습니다."
     python3 -c 'import yaml' 2>/dev/null || die "PyYAML 이 없습니다: sudo apt install python3-yaml"
-    local url="http://localhost:${OMX_PANEL_PORT:-7095}"
+    local url="http://localhost:${OMX_PANEL_PORT:-7070}"
     if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && command -v xdg-open >/dev/null; then
         (sleep 1; xdg-open "$url" >/dev/null 2>&1) &
     fi
@@ -711,6 +711,8 @@ cmd_stop() {
         done
         cexec pgrep -f 'scripts/policy_gate\.py' >/dev/null 2>&1 && gate_left="1 policy_gate.py (Cyclo 컨테이너)"
         save_gate_records
+        # The panel's Cyclo control (scripts/cyclo_agent.py); the panel starts it again with Cyclo.
+        cexec sh -c "pkill -INT -f '$RUN/cyclo_agent[.]py'; rm -f $RUN/cyclo_agent.pid" 2>/dev/null
         stop_pid "$CYCLO" "$RUN/cyclo.pid"
     fi
     if running "$ROBOT"; then

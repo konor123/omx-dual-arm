@@ -192,6 +192,173 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(learn.job(jid, d['next'])['lines'], [])
         self.assertIs(learn.read_log(jobs / f'{jid}.log')[0], learn.cache[1])   # unchanged file read once
 
+    # ------------------------------------------------------------ Cyclo recording, conversion, inference
+
+    TASK = {'task_num': '3', 'task_name': 'towel_t1', 'instruction': ' fold the towel  in half '}
+
+    def test_record_calls(self):
+        calls = self.s.cyclo_calls({'op': 'record', 'action': 'save', 'task': self.TASK})
+        self.assertEqual([c['command'] for c in calls], ['STOP_SEGMENT', 'FINISH_EPISODE'])
+        task = calls[0]['task']
+        self.assertEqual(task, {'task_num': '3', 'task_name': 'towel_t1', 'task_type': 'record',
+                                'task_instruction': ['fold the towel in half'], 'control_hz': 100})
+        self.assertEqual([c['command'] for c in self.s.cyclo_calls({'op': 'record', 'action': 'prepare', 'task': self.TASK})],
+                         ['SET_TASK_INFO', 'PREPARE_SESSION'])
+        no_instr = self.s.cyclo_calls({'op': 'record', 'action': 'start', 'task': {'task_num': '1', 'task_name': 'x'}})
+        self.assertEqual(no_instr[0]['task']['task_instruction'], ['x'])
+
+    def test_discard_targets_the_episode(self):
+        calls = self.s.cyclo_calls({'op': 'record', 'action': 'discard', 'task': self.TASK, 'episode': 4})
+        self.assertEqual((calls[0]['command'], calls[0]['segment_index']), ('DISCARD_EPISODE', 5))
+        for bad in (None, -1, '2', True):
+            with self.assertRaises(self.s.BadRequest):
+                self.s.cyclo_calls({'op': 'record', 'action': 'discard', 'task': self.TASK, 'episode': bad})
+
+    def test_record_rejects_bad_task_and_actions(self):
+        for task in ({'task_num': '', 'task_name': 'a'}, {'task_num': '1', 'task_name': '../x'},
+                     {'task_num': '1', 'task_name': 'a b'}, None):
+            with self.assertRaises(self.s.BadRequest):
+                self.s.cyclo_calls({'op': 'record', 'action': 'start', 'task': task})
+        for action in ('finish', 'FINISH', 'delete', None):
+            with self.assertRaises(self.s.BadRequest):
+                self.s.cyclo_calls({'op': 'record', 'action': action, 'task': self.TASK})
+        with self.assertRaises(self.s.BadRequest):
+            self.s.cyclo_calls({'op': 'command', 'command': 'START_INFERENCE'})
+
+    def test_convert_calls(self):
+        recs = [{'name': 'Task_3_towel_t1_MCAP'}]
+        calls = self.s.cyclo_calls({'op': 'convert', 'folder': 'Task_3_towel_t1_MCAP', 'fps': 30}, recordings=recs)
+        c = calls[0]
+        self.assertEqual((c['command'], c['conversion_fps'], c['convert_v30'], c['convert_v21']), ('CONVERT_MP4', 30, True, False))
+        self.assertEqual(c['task']['task_instruction'], [])      # no merge of several folders
+        for body in ({'op': 'convert', 'folder': 'other'}, {'op': 'convert', 'folder': 'Task_3_towel_t1_MCAP', 'fps': 61},
+                     {'op': 'convert', 'folder': '../../etc'}):
+            with self.assertRaises(self.s.BadRequest):
+                self.s.cyclo_calls(body, recordings=recs)
+
+    def test_infer_calls(self):
+        ck = self.checkpoint('infer_model')
+        cat = [{'policy_id': 'lerobot:act', 'requires_instruction': False},
+               {'policy_id': 'lerobot:smolvla', 'requires_instruction': True}]
+        body = {'op': 'infer', 'action': 'start', 'model': ck, 'policy_id': 'lerobot:act', 'mode': 'simulation'}
+        t = self.s.cyclo_calls(body, catalog=cat)[0]['task']
+        self.assertEqual((t['policy_path'], t['inference_mode'], t['tags'], t['service_type'], t['initial_pose_sync']),
+                         (ck, 'simulation', ['inference_mode:simulation'], 'lerobot', False))
+        for bad in (dict(body, mode='real'), dict(body, policy_id='groot:n17'), dict(body, policy_id='lerobot:smolvla'),
+                    dict(body, model='/workspace/model/lerobot/none'), dict(body, initial_pose_sync=True, robot_type='omx_dual'),
+                    dict(body, inference_hz=101)):
+            with self.assertRaises(self.s.BadRequest):
+                self.s.cyclo_calls(bad, catalog=cat)
+        self.assertEqual(self.s.cyclo_calls({'op': 'infer', 'action': 'stop'})[0]['command'], 'STOP_INFERENCE')
+        fin = self.s.cyclo_calls({'op': 'infer', 'action': 'finish'})[0]
+        self.assertEqual((fin['command'], fin['task']['task_type']), ('FINISH', 'inference'))
+
+    def test_scan_recordings(self):
+        raw = self.ws / 'rosbag2' / 'Task_9_scan_MCAP'
+        for i, status in ((0, 'done'), (2, 'running')):
+            (raw / str(i)).mkdir(parents=True, exist_ok=True)
+            (raw / str(i) / 'episode_info.json').write_text(json.dumps({'robot_type': 'omx_dual', 'transcoding_status': status}))
+        (raw / '.cyclo_cache').mkdir(exist_ok=True)
+        meta = self.ws / 'lerobot' / 'Task_9_scan_MCAP_lerobot_v30' / 'meta'
+        meta.mkdir(parents=True, exist_ok=True)
+        (meta / 'info.json').write_text(json.dumps({'total_episodes': 1}))
+        r = {x['name']: x for x in self.s.scan_recordings()}['Task_9_scan_MCAP']
+        self.assertEqual((r['episodes'], r['encoding'], r['converted_episodes'], r['robot']), (2, 1, 1, 'omx_dual'))
+
+    def test_events_state(self):
+        on = {'bridge': True, 'guard': True, 'counts': {'guard_event:reject': 2}}
+        end = {'bridge': True, 'guard': True, 'counts': {'guard_event:reject': 3, 'guard_event:hold': 1}}
+        self.assertEqual(self.s.events_state(on, end), ('ok', {'guard_event:reject': 1, 'guard_event:hold': 1}))
+        self.assertEqual(self.s.events_state(on, dict(end, bridge=False))[0], 'unknown')
+        self.assertEqual(self.s.events_state(dict(on, counts=None), end)[0], 'unknown')
+        self.assertEqual(self.s.events_state(dict(on, guard=False), end)[0], 'guard_off')
+
+    def recorder(self, script):
+        """A Recorder whose Cyclo calls run `script(calls)` instead of the agent."""
+        rec = self.s.Recorder()
+        rec.snapshot = staticmethod(lambda: {'bridge': True, 'guard': True, 'counts': {}})
+        self.calls = []
+
+        def fake(calls):
+            self.calls.append([c['command'] for c in calls])
+            return script(calls) or {'success': True, 'message': '', 'results': []}
+        self.orig = self.s.run_calls
+        self.s.run_calls = fake
+        self.addCleanup(setattr, self.s, 'run_calls', self.orig)
+        return rec
+
+    def make_episode(self, folder, index):
+        (folder / str(index)).mkdir(parents=True, exist_ok=True)
+        (folder / str(index) / 'episode_info.json').write_text('{"transcoding_status": "done"}')
+
+    def test_recorder_finds_the_saved_folder(self):
+        task = self.s.record_task({'task_num': '4', 'task_name': 'rec'})
+        folder = self.s.task_folder(task)
+        self.make_episode(folder, 0)
+        self.make_episode(folder, 2)
+
+        def script(calls):
+            if calls[0]['command'] == 'STOP_SEGMENT':
+                self.make_episode(folder, 3)
+        rec = self.recorder(script)
+        self.assertTrue(rec.start(task, 0)['success'])
+        out = rec.save(task)
+        self.assertEqual((out['episode']['index'], out['episode']['events_state']), (3, 'ok'))
+        self.assertEqual([e['index'] for e in rec.load(folder.name)['episodes']], [3])
+        self.assertEqual(self.calls, [['START_SEGMENT'], ['STOP_SEGMENT', 'FINISH_EPISODE']])
+
+    def test_recorder_without_new_folder_reports_no_index(self):
+        task = self.s.record_task({'task_num': '5', 'task_name': 'rec'})
+        rec = self.recorder(lambda calls: None)
+        rec.start(task, 0)
+        orig = self.s.time.monotonic
+        t = [0.0]
+        self.s.time.monotonic = lambda: t.__setitem__(0, t[0] + 100) or t[0]   # the 15 s wait passes at once
+        self.addCleanup(setattr, self.s.time, 'monotonic', orig)
+        out = rec.save(task)
+        self.assertIsNone(out['episode']['index'])
+        self.assertIn('찾지 못했습니다', out['message'])
+
+    def test_recorder_discard_checks_the_folder(self):
+        task = self.s.record_task({'task_num': '6', 'task_name': 'rec'})
+        folder = self.s.task_folder(task)
+        for i in (0, 1):
+            self.make_episode(folder, i)
+
+        def script(calls):
+            if calls[0]['command'] == 'DISCARD_EPISODE':
+                import shutil
+                shutil.rmtree(folder / str(calls[0]['segment_index'] - 1))
+        rec = self.recorder(script)
+        self.s.AGENT.state = lambda: {'recording': {'task_info': {'task_num': '6', 'task_name': 'rec'}}}
+        self.addCleanup(delattr, self.s.AGENT, 'state')
+        with self.assertRaises(self.s.BadRequest):
+            rec.discard(task, 5, 'grasp_miss')          # no such episode
+        with self.assertRaises(self.s.BadRequest):
+            rec.discard(task, 1, 'because')             # unknown reason
+        out = rec.discard(task, 1, 'grasp_miss')
+        self.assertTrue(out['success'], out)
+        self.assertEqual(sorted(self.s.saved_episodes(folder)), [0])
+        self.assertEqual(rec.load(folder.name)['episodes'][-1]['discarded'], 'grasp_miss')
+
+    def test_recorder_discard_prepares_another_task_first(self):
+        task = self.s.record_task({'task_num': '8', 'task_name': 'rec'})
+        folder = self.s.task_folder(task)
+        self.make_episode(folder, 0)
+        state = {'task_info': {'task_num': '1', 'task_name': 'other'}}
+
+        def script(calls):
+            if calls[0]['command'] == 'SET_TASK_INFO':
+                state['task_info'] = {'task_num': '8', 'task_name': 'rec'}
+            if calls[0]['command'] == 'DISCARD_EPISODE':
+                import shutil
+                shutil.rmtree(folder / '0')
+        rec = self.recorder(script)
+        self.s.AGENT.state = lambda: {'recording': dict(state)}
+        self.addCleanup(delattr, self.s.AGENT, 'state')
+        self.assertTrue(rec.discard(task, 0, 'other')['success'])
+        self.assertEqual(self.calls, [['SET_TASK_INFO', 'PREPARE_SESSION'], ['DISCARD_EPISODE']])
+
     def test_parse_progress_reads_the_progress_bar(self):
         lines = ['Training:  98%|█████████▊| 391/400 [00:33<00:00, 16.18step/s]',
                  'INFO step:200 smpl:3K ep:1 epch:0.1 loss:1.0 grdn:1',
@@ -201,3 +368,41 @@ class ServerTest(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class CycloAgentTest(unittest.TestCase):
+    """scripts/cyclo_agent.py without ROS: message filling and the command list."""
+
+    @classmethod
+    def setUpClass(cls):
+        import cyclo_agent
+        cls.a = cyclo_agent
+
+    class Msg:
+        FIELDS = {'task_num': 'string', 'task_instruction': 'sequence<string>', 'control_hz': 'uint16',
+                  'initial_pose_sync': 'boolean', 'chunk_align_window_s': 'double'}
+
+        def get_fields_and_field_types(self):
+            return self.FIELDS
+
+    def test_fill_coerces_and_refuses_unknown_fields(self):
+        m = self.a.fill(self.Msg(), {'task_num': 7, 'task_instruction': ('a', 1), 'control_hz': '100',
+                                     'initial_pose_sync': 0, 'chunk_align_window_s': '0.3'})
+        self.assertEqual((m.task_num, m.task_instruction, m.control_hz, m.initial_pose_sync, m.chunk_align_window_s),
+                         ('7', ['a', '1'], 100, False, 0.3))
+        with self.assertRaises(ValueError):
+            self.a.fill(self.Msg(), {'policy_path_typo': 'x'})
+
+    def test_plain(self):
+        m = self.a.fill(self.Msg(), {'task_num': '1', 'task_instruction': ['x'], 'control_hz': 1,
+                                     'initial_pose_sync': True, 'chunk_align_window_s': float('nan')})
+        self.assertEqual(self.a.plain(m)['chunk_align_window_s'], None)
+        self.assertEqual(self.a.plain(m)['task_instruction'], ['x'])
+
+    def test_panel_commands_are_allowed_by_the_agent(self):
+        import server
+        names = set()
+        for action in server.RECORD_ACTIONS:
+            names.update(server.RECORD_ACTIONS[action])
+        names.update({'DISCARD_EPISODE', 'CONVERT_MP4', 'START_INFERENCE', 'RESUME_INFERENCE', 'STOP_INFERENCE', 'FINISH'})
+        self.assertLessEqual(names, set(self.a.COMMANDS))

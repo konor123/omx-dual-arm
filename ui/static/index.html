@@ -14,7 +14,7 @@
     <button role="tab" data-tab="learn" aria-selected="false">학습</button>
   </nav>
   <div class="chips" id="chips"></div>
-  <a class="cyclo" id="cyclo-link" href="#" target="_blank" rel="noopener">녹화·추론 (Cyclo) ↗</a>
+  <a class="cyclo" id="cyclo-link" href="#" target="_blank" rel="noopener" title="같은 녹화·추론을 Cyclo 화면에서도 할 수 있습니다. 한 번에 한 곳에서만 조작합니다.">Cyclo 화면 ↗</a>
 </header>
 
 <main>
@@ -24,6 +24,69 @@
     <div class="col-main">
       <div class="cams" id="cams"></div>
       <div class="banner" id="banner" hidden></div>
+      <div class="card" id="cy-card">
+        <div class="cy-head">
+          <div class="seg small" role="tablist" id="cy-kinds">
+            <button data-cy="record" aria-selected="true">녹화</button>
+            <button data-cy="infer" aria-selected="false">추론</button>
+          </div>
+          <label class="inline">로봇 종류 <select id="cy-robot"></select></label>
+          <span class="cy-off" id="cy-off"></span>
+        </div>
+
+        <div class="cy-pane" data-cy="record">
+          <div class="rec-status">
+            <span class="pill" id="rec-pill"></span>
+            <span class="rec-time num" id="rec-time"></span>
+            <span class="hint" id="rec-note"></span>
+          </div>
+          <div class="grid-rec">
+            <label>과제 번호 <input id="rec-num" value="1" autocomplete="off"></label>
+            <label>과제 이름 <input id="rec-name" value="towel_t1" autocomplete="off"></label>
+            <label class="span2">지시문 <span class="hint">VLA는 녹화와 추론에 같은 문장을 씁니다</span>
+              <input id="rec-instr" autocomplete="off" list="rec-tasks"><datalist id="rec-tasks"></datalist></label>
+            <label>에피소드 길이 (초) <input id="rec-len" type="number" min="0" value="0"></label>
+            <label>시작 전 대기 (초) <input id="rec-wait" type="number" min="0" value="3"></label>
+          </div>
+          <div class="tools rec-buttons">
+            <button class="btn rec" id="rec-start">● 녹화 시작 <kbd>Space</kbd></button>
+            <button class="btn primary" id="rec-save">■ 저장 <kbd>Space</kbd></button>
+            <button class="btn" id="rec-cancel">✕ 취소 <kbd>Esc</kbd></button>
+          </div>
+          <p class="hint">에피소드 길이가 0이면 저장을 눌러 끝냅니다. 발판 스위치처럼 Space·Esc를 보내는 장치로도 조작합니다.</p>
+          <div class="rec-session" id="rec-session"></div>
+          <ol class="rec-eps" id="rec-eps"></ol>
+        </div>
+
+        <div class="cy-pane" data-cy="infer" hidden>
+          <div class="rec-status">
+            <span class="pill" id="inf-pill"></span>
+            <span class="hint" id="inf-note"></span>
+          </div>
+          <div class="worker-line">
+            LeRobot worker: <span id="worker-state"></span>
+            <button class="btn small" id="worker-start">worker 켜기</button>
+          </div>
+          <div class="grid-rec">
+            <label class="span2">모델 <select id="inf-model"></select></label>
+            <label>정책 <select id="inf-policy"></select></label>
+            <label>추론 주기 (Hz) <input id="inf-hz" type="number" min="1" max="100" value="15"></label>
+            <label class="span2">지시문 <input id="inf-instr" autocomplete="off" list="rec-tasks"></label>
+          </div>
+          <div class="field">
+            <label class="radio"><input type="radio" name="inf-mode" value="simulation" checked> 3D 시뮬레이션 (팔로 보내지 않음)</label>
+            <label class="radio"><input type="radio" name="inf-mode" value="robot"> 실제 팔</label>
+            <label class="check" id="inf-sync-line"><input type="checkbox" id="inf-sync"> Slow Start <input id="inf-sync-s" type="number" min="1" max="60" value="5" class="tiny"> 초</label>
+            <p class="hint" id="inf-sync-hint"></p>
+          </div>
+          <div class="tools">
+            <button class="btn primary" id="inf-start">▶ 시작</button>
+            <button class="btn" id="inf-stop">■ 정지</button>
+            <button class="btn" id="inf-resume">↻ 재개</button>
+            <button class="btn" id="inf-unload">모델 내리기</button>
+          </div>
+        </div>
+      </div>
       <div class="arms" id="arms"></div>
       <div class="row2">
         <div class="card" id="guard-card">
@@ -55,7 +118,7 @@
         </div>
         <div class="field">
           <label class="check"><input type="checkbox" id="opt-guard"> 충돌 방지 <span class="hint">두 세트일 때</span></label>
-          <label class="check"><input type="checkbox" id="opt-ui" checked> Cyclo 웹 화면 켜기</label>
+          <label class="check"><input type="checkbox" id="opt-ui" checked> Cyclo(녹화·추론) 켜기</label>
           <label class="check"><input type="checkbox" id="opt-monitor" checked> 모터 상태 기록</label>
         </div>
         <button class="btn primary wide" id="btn-start">켜기</button>
@@ -182,6 +245,14 @@
         </div>
       </div>
 
+      <div class="card">
+        <h3>녹화 원본 <span class="sub">rosbag2/ · 변환하면 lerobot/&lt;이름&gt;_lerobot_v30</span></h3>
+        <div class="tools conv-line">
+          <label class="inline">변환 fps <input id="conv-fps" type="number" min="1" max="60" value="15" class="tiny"></label>
+          <span class="hint" id="conv-status"></span>
+        </div>
+        <div class="table-wrap"><table id="raw-table"></table></div>
+      </div>
       <div class="card">
         <h3>데이터셋 <span class="sub">Cyclo 작업 폴더의 lerobot/, dataset/</span></h3>
         <div class="table-wrap"><table id="ds-table"></table></div>
