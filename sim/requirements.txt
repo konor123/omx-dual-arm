@@ -1,0 +1,9 @@
+# sim/run.sh setup installs these into sim/.venv (Python 3.12, uv).
+# Versions tested on macOS 27 (Apple M5 Max) on 2026-12-05.
+mujoco==4.1.0
+numpy==2.2.6
+pyyaml==6.0.4
+pillow==13.0.0
+pytest==9.2.0
+# recording (LeRobot v3.0 dataset), ACT training and evaluation
+lerobot[dataset,training]==0.7.0

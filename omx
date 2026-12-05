@@ -33,6 +33,7 @@ usage() {
   joints [세트...] 팔이 꺼진 상태에서 네 팔의 관절 값과 공급 전압을 읽기만 해서 보여 준다
   monitor          모터 상태 기록을 지켜본다. 경보와 기록 끊김을 크게 알린다 (구동 중 터미널 앞에 띄워 둔다)
   pose <이름>      두 팔로워를 configs/poses.yaml 의 자세(start, end, wait)로 한 팔씩 옮긴다 (--no-leader 로 켠 뒤)
+  sim <명령>       팔 없이 MuJoCo 시뮬레이션 (setup, view, demo, train, eval, test). sim/README.md
 
 start 옵션: --no-leader (리더 없이 팔로워만. 학습한 모델로 움직일 때)
             --no-ui (웹 화면 생략)  -y (확인 질문 생략)
@@ -695,6 +696,7 @@ main() {
         joints) shift; cmd_joints "$@" ;;
         monitor) shift; cmd_monitor "$@" ;;
         pose)   shift; cmd_pose "$@" ;;
+        sim)    shift; exec "$REPO/sim/run.sh" "$@" ;;
         ""|help|-h|--help) usage ;;
         *) warn "모르는 명령: $1"; usage; return 1 ;;
     esac

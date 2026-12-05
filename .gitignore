@@ -1,3 +1,8 @@
 configs/sets.yaml
 configs/guard.yaml
 __pycache__/
+# Simulation (sim/README.md): environment, downloaded meshes and large outputs
+sim/.venv/
+sim/assets/
+sim/out/
+.pytest_cache/
