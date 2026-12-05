@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import multiprocessing as mp
+import os
 import sys
 import time
 
@@ -100,8 +101,10 @@ def control_window(targets, command, status, guard_file):  # pragma: no cover - 
 
     root.bind('<KeyPress>', on_key)
 
+    parent = os.getppid()
+
     def poll():
-        if command.value == CMD_QUIT:
+        if command.value == CMD_QUIT or os.getppid() != parent:   # the viewer is gone
             root.destroy()
             return
         if status[3] > 0.5:          # the simulation was reset: start pose

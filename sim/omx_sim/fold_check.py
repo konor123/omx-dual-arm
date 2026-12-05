@@ -81,7 +81,11 @@ def half_fold(verts, corners: dict, nx: int, ny: int, mat_x, mat_y, flat_area: f
     far = np.array([ix * ny + iy for ix in range(nx) for iy in range(ny) if iy > (ny - 1) / 2])
     near_tris = np.array([t for t in triangles(nx, ny) if max(t % ny) <= (ny - 1) / 2])
     over = covered(v[far, :2], near_tris, v[:, :2]).mean() if len(far) else 0.0
+    vec_l = (v[corners['far_left'], :2] - v[corners['near_left'], :2]) * 1000
+    vec_r = (v[corners['far_right'], :2] - v[corners['near_right'], :2]) * 1000
     return {
+        'edge_vec_left_mm': [round(float(x), 1) for x in vec_l],
+        'edge_vec_right_mm': [round(float(x), 1) for x in vec_r],
         'edge_err_left_mm': round(err_l, 1),
         'edge_err_right_mm': round(err_r, 1),
         'on_mat': on_mat,

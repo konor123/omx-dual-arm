@@ -5,6 +5,7 @@
 #   demo  ...             scripted half-fold demos (python -m omx_sim.demo --help)
 #   train ...             ACT training on a recorded dataset (python -m omx_sim.train --help)
 #   eval  ...             policy roll-outs and the half-fold table (python -m omx_sim.evaluate --help)
+#   ros-leader ...        real leaders (ROS 2) or a recorded file drive the sim (python -m omx_sim.ros_leader --help)
 #   test                  unit tests of sim/tests
 set -eu
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -15,7 +16,8 @@ need_env() { [ -x "$PY" ] || { echo "sim/.venv 가 없습니다. sim/run.sh setu
 case "$cmd" in
     setup)
         command -v uv >/dev/null || { echo "uv 가 필요합니다: https://docs.astral.sh/uv/" >&2; exit 1; }
-        [ -x "$PY" ] || uv venv --python 3.12 "$HERE/.venv"
+        # On the arm PC (ROS 2) use OMX_SIM_SYSTEM_SITE=1 so the venv sees rclpy: ros-leader needs it.
+        [ -x "$PY" ] || uv venv --python "${OMX_SIM_PYTHON:-3.12}" ${OMX_SIM_SYSTEM_SITE:+--system-site-packages} "$HERE/.venv"
         uv pip install --python "$PY" -r "$HERE/requirements.txt"
         [ -f "$HERE/assets/omx_f/follower_01_base.stl" ] || "$HERE/fetch_assets.sh" "$@"
         ;;
@@ -27,7 +29,7 @@ case "$cmd" in
     demo)  need_env; exec "$PY" -m omx_sim.demo "$@" ;;
     train) need_env; exec "$PY" -m omx_sim.train "$@" ;;
     eval)  need_env; exec "$PY" -m omx_sim.evaluate "$@" ;;
-    ros-leader) exec python3 -m omx_sim.ros_leader "$@" ;;
+    ros-leader) need_env; exec "$PY" -m omx_sim.ros_leader "$@" ;;
     test)  need_env; cd "$HERE" && exec "$PY" -m pytest -q tests "$@" ;;
-    *) sed -n '2,9p' "$0"; exit 1 ;;
+    *) sed -n '2,10p' "$0"; exit 1 ;;
 esac

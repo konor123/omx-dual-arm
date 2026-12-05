@@ -10,7 +10,7 @@
 ./omx sim setup        # = sim/run.sh setup
 ```
 
-`sim/.venv`(uv, Python 3.12)에 MuJoCo, LeRobot 등을 설치하고(약 1.0 GB), OMX-F 메시(ROBOTIS open_manipulator, 약 5 MB)를 `sim/assets/omx_f`로 복사한다. 메시는 `~/open_manipulator`에 있으면 거기서, 없으면 GitHub에서 받는다. 다른 곳에 있으면 `sim/fetch_assets.sh <open_manipulator 폴더>`. 메시가 없어도 돌아가고, 그때는 충돌 상자를 그린다.
+`sim/.venv`(uv, Python 3.12)에 MuJoCo, LeRobot 등을 설치하고(약 1.3 GB), OMX-F 메시(ROBOTIS open_manipulator, 약 5 MB)를 `sim/assets/omx_f`로 복사한다. 메시는 `~/open_manipulator`에 있으면 거기서, 없으면 GitHub에서 받는다. 다른 곳에 있으면 `sim/fetch_assets.sh <open_manipulator 폴더>`. 메시가 없어도 돌아가고, 그때는 충돌 상자를 그린다.
 
 ## 손으로 조작해 보기
 
@@ -38,8 +38,33 @@
 - 조작 창 아래 줄에 두 팔 사이 간격(충돌 방지의 캡슐 기준)과 충돌 방지가 명령을 거부·정지한 횟수가 나온다.
 - 뷰어 창: 마우스 왼쪽 끌기로 돌리기, 오른쪽 끌기로 옮기기, 휠로 확대. 뷰어 자체의 단축키(예: `C` 접촉점 표시)는 뷰어 창을 눌렀을 때만 먹는다.
 
-반 접기를 해 보는 순서(거울 모드): `1` → `Tab` → `W` 15번(먼 변 위로) → `F` 19번(매트까지) → `E` 8번(집기) → `R` 20번(들기) → `S` 34번(앞으로) → `F` 18번(내려놓기) → `Q` 8번(놓기) → `R`(물러나기).
+반 접기를 해 보는 순서(거울 모드): `1` → `Tab` → `W` 14번(먼 변 위로) → `F` 19번(매트까지) → `E` 8번(집기) → `R` 20번(들기) → `S` 34번(앞으로) → `F` 18번(내려놓기) → `Q` 8번(놓기) → `R`(물러나기).
+
+## 녹화 → 학습 → 평가 한 바퀴
+
+```bash
+./omx sim demo  --out sim/out/ds_t1 --episodes 40 --workers 14    # 스크립트 시연 녹화 (통과한 것만)
+./omx sim train --dataset sim/out/ds_t1 --out sim/out/act_t1 --steps 4000
+./omx sim eval  --policy sim/out/act_t1/checkpoints/last/pretrained_model --trials 20 --out sim/out/eval_act_t1
+./omx sim eval  --expert --trials 20 --out sim/out/eval_expert   # 같은 자리에서 스크립트 시연의 성공률 (비교용)
+```
+
+- **녹화 형식**은 실제 `omx_dual` 녹화를 변환한 것과 같다: LeRobot v3.0, `robot_type: omx_dual`, 15 fps, `observation.state`(팔로워 관절 12개)와 `action`(리더 목표 12개)의 이름은 `left_joint1` … `right_gripper_joint_1`, 영상은 `observation.images.top`, `observation.images.side`(기본 320 × 240). `scripts/model_archive.py`의 `parse_dataset_info`가 그대로 읽는다. 시뮬레이션에서만 있는 값(수건을 놓은 자리, 충돌 방지 사건, 판정 결과)은 데이터셋 밖 `meta_sim/`에 둔다.
+- **스크립트 시연**(`omx_sim/expert.py`)은 `docs/fold_guide`의 반 접기를 리더에 준다: 먼 변을 모서리에서 30 mm, 변에서 15 mm 안쪽에서 위로 집고, 사인 곡선으로 들어 앞으로 옮겨 가까운 변에 놓은 뒤, 손가락 방향을 따라 빼고 올린다. 가까운 변은 얕은 숙임으로 닿지 않아, 옮기는 동안 그리퍼를 더 숙인다(놓는 숙임은 경로 전체가 닿는 가장 얕은 각). 경로는 시작할 때 100 Hz로 모두 풀어 보고, 닿지 않거나 관절 범위(`configs/dual_arm.example.yaml`)를 넘거나 10 ms에 0.05 rad보다 크게 튀는 점이 있으면 그 시도를 버린다. 수건 모서리의 실제 위치(사람이 눈으로 보는 것)에 맞춰 집는 자리를 잡는다. 수건은 시도마다 ±10 mm, ±4° 안에서 흩뜨려 놓는다. `PLAN.md` 4단계 1번처럼 실패한 시연과 충돌 방지가 세운 시연은 버린다(`--keep-failed`로 남길 수 있다). 모든 시도의 결과는 `meta_sim/trials.jsonl`에 남는다.
+- **사람이 녹화**하려면 `./omx sim view --record sim/out/ds_hand`로 켜고 조작 창의 「녹화 시작」「녹화 끝·저장」「녹화 버리기」를 쓴다.
+- **학습**은 `lerobot-train`(ACT, chunk 50, batch 8, `PLAN.md` 3단계 8번의 설정에서 step만 줄임)이다. 실제 `omx_dual` 데이터셋도 `--dataset`에 그 폴더를 주면 같은 명령으로 학습한다. 장치는 CUDA → MPS → CPU 순서로 고른다. 처음 한 번 torchvision의 ResNet18 가중치(45 MB)를 받는다.
+- **평가**는 `./omx start --no-leader`의 명령 길을 따른다: 정책(15 fps) → 정책 명령 관문의 검사(`scripts/policy_gate.py`의 `validate_step`·`clamp_step`, `configs/dual_arm.yaml` 또는 예시 파일의 관절 범위와 100 Hz당 이동량 상한) → 충돌 방지 → 팔로워. 충돌 방지가 세우면 실패다. 판정은 SPEC-400 4.4절의 반 접기 기준(두 그리퍼가 열리고 수건에서 50 mm 이상 떨어진 첫 프레임에서 옮긴 두 모서리가 맞출 모서리에서 각각 15 mm 안)이고, 수건이 매트 밖으로 나가면 실패다. 수건 자리는 시연에 쓰지 않은 seed(50000부터)로 놓는다. 결과는 `trials.csv`, `summary.json`(성공 수, 95% Wilson 구간)과 앞 3회의 top·side 영상이다.
+
+## 팔이 연결된 PC(Ubuntu, ROS 2)에서
+
+- 같은 코드가 돈다. `OMX_SIM_SYSTEM_SITE=1 ./omx sim setup`으로 만들면 가상환경이 ROS의 `rclpy`를 본다. NVIDIA가 있으면 학습이 CUDA로 돈다.
+- 실제 리더 2대로 시뮬레이션 팔로워를 움직이려면 리더를 켠 상태에서 `./omx sim ros-leader`를 실행한다. 기본은 `/<세트>/leader/joint_trajectory`(실제 팔로워가 받는 명령), `--topic states`면 `/<세트>/leader/joint_states`를 받는다. 관절은 `scripts/dual_relay.py`의 `select_joints`로 이름을 보고 고른다. `--record <폴더>`로 같은 형식의 데이터셋에 녹화한다. 이 맥에는 ROS가 없어 실시간 경로는 돌려 보지 못했다. 기록 파일 재생(`--replay`, JSON 줄 형식)으로만 시험했다.
 
 ## 확인한 것 / 안 되는 것 / 확인 못 한 것
 
-아래 「시뮬레이터 선택과 측정」 절과 `docs/sim-four-arm-towel-2026-12-05.md`에 적는다.
+자세한 근거와 측정값은 `docs/sim-four-arm-towel-2026-12-05.md`에 있다. 요약:
+
+- **시뮬레이터**: MuJoCo 4.1.0 flex 천. NVIDIA 없는 맥 CPU에서 팔이 멈춰 있을 때 실시간의 1.25배, 집어 나를 때 0.3배로 돈다. Genesis World는 천을 마찰로 집는 경로가 NVIDIA GPU를 요구하고, Newton은 CPU에서 실시간의 약 1/100이라 뺐다.
+- **확인한 것**: 그리퍼가 수건을 마찰로 집어 들고 놓는다. 충돌 방지가 부딪히는 명령을 거부한다. 녹화가 `omx_dual` 규약과 같다. 설치 → 손 조작 → 시연 녹화 → ACT 학습 → 평가가 이 맥에서 돈다. 첫 결과(같은 수건 자리 20회, SPEC-400 반 접기): 스크립트 시연 13/20, 시연 40개·4,000 step ACT 정책 1/20. 정책은 접기 동작을 따라 하지만 모서리 정밀도가 모자란다(나쁜 쪽 모서리 오차 중앙값 38 mm).
+- **안 되는 것**: 천의 두께·강성·마찰은 실제 수건으로 맞춘 값이 아니다. 손가락 충돌 모양은 실제 메시 대신 캡슐이다. 같은 동작에도 좌우 모서리가 다르게 끌려와(천 삼각형 방향 때문으로 보임) 스크립트 시연이 좌우를 따로 보정한다. 스크립트 시연도 늘 성공하지는 않는다(평가 65 %). 리더 그림자는 OMX-L이 아니라 OMX-F 모양이다.
+- **확인 못 한 것**: Ubuntu·NVIDIA PC에서의 실행, ROS 2 실시간 리더 경로, 시뮬레이션 정책의 실제 팔 성능.

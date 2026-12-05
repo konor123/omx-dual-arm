@@ -12,12 +12,15 @@ import sys
 import numpy as np
 
 from . import REPO
-from .scene import TCP
+from .scene import RANGE, TCP
 from omx_collision_guard.layout import load as load_guard  # noqa: E402
 from omx_collision_guard.model import frames  # noqa: E402
 
 sys.path.insert(0, os.path.join(REPO, 'examples'))
 from towel_layout import TIP, base_gap, ik  # noqa: E402
+
+
+LIMITS4 = [RANGE[j] for j in ('joint1', 'joint2', 'joint3', 'joint4')]
 
 
 class ArmKin:
@@ -49,10 +52,12 @@ class ArmKin:
         x = f[:3, 0]
         return math.degrees(math.asin(max(-1.0, min(1.0, -x[2]))))
 
-    def solve(self, xyz_m, pitch_deg, joint5=0.0, gripper=0.0, check_base=True):
+    def solve(self, xyz_m, pitch_deg, joint5=0.0, gripper=0.0, check_base=True, near=None):
         """Six joint values that put the fingertip at xyz (m) with the gripper tilted pitch_deg down.
 
-        Returns None when the point is out of reach or within the joint limits of PLAN.md 3.2.
+        Returns None when the point is out of reach, outside the joint limits of PLAN.md 3.2
+        or outside the policy gate ranges (RANGE, configs/dual_arm.example.yaml). Of the two
+        elbow solutions the one closest to `near` (six joint values) is taken, else the first.
         """
         x, y, z = xyz_m
         dx, dy = x - self.axis_xy[0], y - self.axis_xy[1]
@@ -61,12 +66,18 @@ class ArmKin:
         fwd, lat = c * dx + s * dy, -s * dx + c * dy
         q1 = math.atan2(lat, fwd)
         r = math.hypot(fwd, lat)
-        sols = ik(r, z, math.radians(pitch_deg))
-        for q2, q3, q4 in sols:
-            q = [q1, q2, q3, q4, joint5, gripper]
-            if not check_base or base_gap(q) >= 0:
-                return np.array(q)
-        return None
+        found = []
+        for q2, q3, q4 in ik(r, z, math.radians(pitch_deg)):
+            q = np.array([q1, q2, q3, q4, joint5, gripper])
+            if not all(lo <= v <= hi for v, (lo, hi) in zip(q[:4], LIMITS4)):
+                continue
+            if not check_base or base_gap(list(q)) >= 0:
+                found.append(q)
+        if not found:
+            return None
+        if near is not None:
+            return min(found, key=lambda q: float(np.abs(q[:4] - np.asarray(near)[:4]).max()))
+        return found[0]
 
 
 def arms_from_guard(guard_file: str) -> dict[str, ArmKin]:

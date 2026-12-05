@@ -59,10 +59,14 @@ BOXES = {
 # Finger pads in the link6 frame; link7 is the mirror image in y.
 FINGER = [((0.022, 0.004, 0.0), (0.022, 0.0058, 0.016)),      # root
           ((0.0555, -0.0031, 0.0), (0.0105, 0.006, 0.010))]   # tip pad (what pinches)
+# Rounded version (capsules: end a, end b, radius); box corners pierce the cloth triangles.
+FINGER_CAPSULES = [((0.004, 0.004, 0.0), (0.040, 0.004, 0.0), 0.0058),
+                   ((0.044, -0.0031, 0.005), (0.060, -0.0031, 0.005), 0.0058),
+                   ((0.044, -0.0031, -0.005), (0.060, -0.0031, -0.005), 0.0058)]
 TCP = (0.09193, -0.0016, 0.0)   # end_effector_link in link5 (URDF)
 
 # Follower position servo model (Dynamixel in position mode, stall torques of PLAN.md 3.1).
-KP = {'joint1': 30.0, 'joint2': 30.0, 'joint3': 30.0, 'joint4': 10.0, 'joint5': 10.0, 'gripper': 4.0}
+KP = {'joint1': 30.0, 'joint2': 30.0, 'joint3': 30.0, 'joint4': 10.0, 'joint5': 10.0, 'gripper': 8.0}
 FORCE = {'joint1': 1.5, 'joint2': 1.5, 'joint3': 1.5, 'joint4': 0.6, 'joint5': 0.6, 'gripper': 0.3}
 ARMATURE = {'joint1': 0.008, 'joint2': 0.008, 'joint3': 0.008, 'joint4': 0.002, 'joint5': 0.002, 'gripper': 0.001}
 
@@ -101,7 +105,7 @@ class SceneConfig:
     towel_near_y: float = 150.0         # near edge, in front of the joint-1 axes
     towel_mass_g: float = 24.0          # 300 x 200 mm at 400 g/m^2 (PLAN.md 3.2)
     cloth_spacing: float = 12.5         # mm between flex vertices
-    cloth_radius: float = 1.5           # mm, half the simulated thickness
+    cloth_radius: float = 2.0           # mm, half the simulated thickness (4 mm)
     cloth_selfcollide: str = 'auto'     # 'none' is faster but the folded layer sinks through the lower one
     leader_bases: tuple = ((-200.0, -500.0, 0.0), (200.0, -500.0, 0.0))
     top_camera: tuple = (0.0, 250.0, 750.0)
@@ -117,6 +121,7 @@ class SceneConfig:
     impratio: float = 10.0
     cloth_young: float = 3e4           # Pa, bending stiffness of the flex shell; 0 = no bending stiffness
     pad_condim: int = 4
+    pad_shape: str = 'capsule'          # 'capsule' or 'box'
     towel_friction: float = 0.8
     mesh_dir: str | None = field(default_factory=find_mesh_dir)
     leaders: bool = True
@@ -209,6 +214,15 @@ class _Builder:
         boxes = BOXES.get(index)
         if index in (6, 7):
             mirror = 1.0 if index == 6 else -1.0
+            if self.cfg.pad_shape == 'capsule':
+                group = '' if show_boxes else ' group="3"'
+                for k, (a, b, r) in enumerate(FINGER_CAPSULES):
+                    if leader:
+                        continue
+                    name = f' name="{prefix}/pad{index}"' if k == 1 else ''
+                    fa, fb = (a[0], mirror * a[1], a[2]), (b[0], mirror * b[1], b[2])
+                    out.append(f'<geom{name} type="capsule" fromto="{_v(fa)} {_v(fb)}" size="{r}" class="pad"{group}/>')
+                return out
             boxes = [((c[0], mirror * c[1], c[2]), h) for c, h in FINGER]
         for k, (c, h) in enumerate(boxes):
             if leader:
