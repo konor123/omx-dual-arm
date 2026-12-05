@@ -49,11 +49,19 @@
 ./omx sim eval  --expert --trials 20 --out sim/out/eval_expert   # 같은 자리에서 스크립트 시연의 성공률 (비교용)
 ```
 
-- **녹화 형식**은 실제 `omx_dual` 녹화를 변환한 것과 같다: LeRobot v3.0, `robot_type: omx_dual`, 15 fps, `observation.state`(팔로워 관절 12개)와 `action`(리더 목표 12개)의 이름은 `left_joint1` … `right_gripper_joint_1`, 영상은 `observation.images.top`, `observation.images.side`(기본 320 × 240). `scripts/model_archive.py`의 `parse_dataset_info`가 그대로 읽는다. 시뮬레이션에서만 있는 값(수건을 놓은 자리, 충돌 방지 사건, 판정 결과)은 데이터셋 밖 `meta_sim/`에 둔다.
+- **녹화 형식**은 실제 `omx_dual` 녹화를 변환한 것과 같다: LeRobot v3.0, `robot_type: omx_dual`, 영상 주기는 `sim/cameras.yaml`의 `fps`(지금 15), `observation.state`(팔로워 관절 12개)와 `action`(리더 목표 12개)의 이름은 `left_joint1` … `right_gripper_joint_1`, 영상은 `observation.images.top`, `observation.images.side`(크기는 `sim/cameras.yaml`, 지금 320 × 240). `scripts/model_archive.py`의 `parse_dataset_info`가 그대로 읽는다. 시뮬레이션에서만 있는 값(수건을 놓은 자리, 충돌 방지 사건, 판정 결과)은 데이터셋 밖 `meta_sim/`에 둔다.
 - **스크립트 시연**(`omx_sim/expert.py`)은 `docs/fold_guide`의 반 접기를 리더에 준다: 먼 변을 모서리에서 30 mm, 변에서 15 mm 안쪽에서 위로 집고, 사인 곡선으로 들어 앞으로 옮겨 가까운 변에 놓은 뒤, 손가락 방향을 따라 빼고 올린다. 가까운 변은 얕은 숙임으로 닿지 않아, 옮기는 동안 그리퍼를 더 숙인다(놓는 숙임은 경로 전체가 닿는 가장 얕은 각). 경로는 시작할 때 100 Hz로 모두 풀어 보고, 닿지 않거나 관절 범위(`configs/dual_arm.example.yaml`)를 넘거나 10 ms에 0.05 rad보다 크게 튀는 점이 있으면 그 시도를 버린다. 수건 모서리의 실제 위치(사람이 눈으로 보는 것)에 맞춰 집는 자리를 잡는다. 수건은 시도마다 ±10 mm, ±4° 안에서 흩뜨려 놓는다. `PLAN.md` 4단계 1번처럼 실패한 시연과 충돌 방지가 세운 시연은 버린다(`--keep-failed`로 남길 수 있다). 모든 시도의 결과는 `meta_sim/trials.jsonl`에 남는다.
 - **사람이 녹화**하려면 `./omx sim view --record sim/out/ds_hand`로 켜고 조작 창의 「녹화 시작」「녹화 끝·저장」「녹화 버리기」를 쓴다.
 - **학습**은 `lerobot-train`(ACT, chunk 50, batch 8, `PLAN.md` 3단계 8번의 설정에서 step만 줄임)이다. 실제 `omx_dual` 데이터셋도 `--dataset`에 그 폴더를 주면 같은 명령으로 학습한다. 장치는 CUDA → MPS → CPU 순서로 고른다. 처음 한 번 torchvision의 ResNet18 가중치(45 MB)를 받는다.
-- **평가**는 `./omx start --no-leader`의 명령 길을 따른다: 정책(15 fps) → 정책 명령 관문의 검사(`scripts/policy_gate.py`의 `validate_step`·`clamp_step`, `configs/dual_arm.yaml` 또는 예시 파일의 관절 범위와 100 Hz당 이동량 상한) → 충돌 방지 → 팔로워. 충돌 방지가 세우면 실패다. 판정은 SPEC-400 4.4절의 반 접기 기준(두 그리퍼가 열리고 수건에서 50 mm 이상 떨어진 첫 프레임에서 옮긴 두 모서리가 맞출 모서리에서 각각 15 mm 안)이고, 수건이 매트 밖으로 나가면 실패다. 수건 자리는 시연에 쓰지 않은 seed(50000부터)로 놓는다. 결과는 `trials.csv`, `summary.json`(성공 수, 95% Wilson 구간)과 앞 3회의 top·side 영상이다.
+- **평가**는 `./omx start --no-leader`의 명령 길을 따른다: 정책(`sim/cameras.yaml`의 fps) → 정책 명령 관문의 검사(`scripts/policy_gate.py`의 `validate_step`·`clamp_step`, `configs/dual_arm.yaml` 또는 예시 파일의 관절 범위와 100 Hz당 이동량 상한) → 충돌 방지 → 팔로워. 충돌 방지가 세우면 실패다. 판정은 SPEC-400 4.4절의 반 접기 기준(두 그리퍼가 열리고 수건에서 50 mm 이상 떨어진 첫 프레임에서 옮긴 두 모서리가 맞출 모서리에서 각각 15 mm 안)이고, 수건이 매트 밖으로 나가면 실패다. 수건 자리는 시연에 쓰지 않은 seed(50000부터)로 놓는다. 결과는 `trials.csv`, `summary.json`(성공 수, 95% Wilson 구간, 실패 단계별 횟수)과 앞 3회의 top·side 영상이다. 실패 단계: `grasp`(먼 모서리가 20 mm도 안 들림), `carry`(들었으나 앞으로 120 mm도 못 옴), `release`(놓고 50 mm 떨어지지 못함), `off_mat`(매트 밖), `place`(옮겨 놓았으나 모서리가 15 mm 밖), `pass_dragged`(놓을 때 통과했으나 빼면서 모서리를 끌어 15 mm 밖으로).
+
+## 카메라 설정 (`sim/cameras.yaml`)
+
+위·옆 카메라의 위치, 각도, 화각, 영상 크기와 영상 주기(fps)는 이 파일 한 곳에만 있다. 손 조작 녹화, 스크립트 시연 녹화, 학습 데이터의 영상 크기, 정책 평가가 모두 이 파일을 읽는다. 다른 파일을 쓰려면 `--cameras <파일>`을 준다(`view`, `demo`, `eval`, `ros-leader`).
+
+- 지금 값은 출발값이다. 위 카메라는 `PLAN.md` 3.5절(수건 중심 위 750 mm에서 바로 아래), 옆 카메라는 `TODOs.md`(500, 250, 250 mm에서 −X 쪽으로 20° 내려다봄)이다. 화각(위 42°, 옆 62°), 영상 크기(320 × 240), 15 fps는 시뮬레이션에서 정한 값이다. **실제 카메라 배치와 다를 수 있다.** 실제 녹화의 목표는 30 fps 이상이고, 실제 해상도는 아직 정하지 않았다.
+- 실제 카메라를 재면 렌즈 위치(`pos_mm`)와 화면 한가운데에 오는 매트 위의 점(`look_at_mm`)을 넣으면 된다. 각도(`yaw_deg`, `pitch_deg`, `roll_deg`)로 넣어도 된다. 세로 화각(`fovy_deg`)은 카메라 사양에서 넣는다. 넣는 법은 파일 머리말에 있다.
+- 데이터셋을 만들 때 쓴 카메라 파일을 `meta_sim/cameras.yaml`로 복사해 둔다. 영상 크기나 fps가 다른 설정으로 같은 데이터셋에 덧붙이려 하면 거부한다. 평가도 정책이 배운 영상 크기·fps와 설정이 다르면 알리고 멈춘다. 위치·각도만 바꾸면 돌지만, 학습 때와 다른 화면이 들어가므로 다시 녹화·학습해야 한다.
 
 ## 팔이 연결된 PC(Ubuntu, ROS 2)에서
 

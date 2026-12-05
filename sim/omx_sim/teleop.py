@@ -134,9 +134,10 @@ def main(argv=None):  # pragma: no cover - GUI
     ap.add_argument('--no-guard', action='store_true', help='충돌 방지 없이 (시험용)')
     ap.add_argument('--record', metavar='DATASET_DIR', help='녹화 버튼으로 이 LeRobot 데이터셋에 에피소드를 더한다')
     ap.add_argument('--task', default='Fold the towel in half (T1)')
+    ap.add_argument('--cameras', default=None, help='카메라 설정 파일 (기본 sim/cameras.yaml)')
     a = ap.parse_args(argv)
 
-    cfg = SceneConfig(guard_file=a.guard_file)
+    cfg = SceneConfig(guard_file=a.guard_file, **({'cameras_file': os.path.abspath(a.cameras)} if a.cameras else {}))
     sim = TowelSim(cfg, guard=not a.no_guard)
     m, d = sim.model, sim.data
 

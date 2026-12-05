@@ -23,38 +23,52 @@ import numpy as np
 from .env import Cameras, TowelSim
 from dual_arm import CAMERAS, DUAL_JOINTS, ROBOT_TYPE  # noqa: E402
 
-FPS = 15
-
-
-def features(width: int, height: int) -> dict:
+def features(cameras: dict) -> dict:
+    """cameras: {name: CameraSpec} (sim/cameras.yaml)."""
     f = {
         'observation.state': {'dtype': 'float32', 'shape': (12,), 'names': list(DUAL_JOINTS)},
         'action': {'dtype': 'float32', 'shape': (12,), 'names': list(DUAL_JOINTS)},
     }
     for cam in CAMERAS:
-        f[f'observation.images.{cam}'] = {'dtype': 'video', 'shape': (height, width, 3),
+        f[f'observation.images.{cam}'] = {'dtype': 'video', 'shape': (cameras[cam].height, cameras[cam].width, 3),
                                           'names': ['height', 'width', 'channels']}
     return f
 
 
-def open_dataset(root: str, width: int, height: int, fps: int = FPS, repo_id: str = 'local/omx_dual_sim'):
+def open_dataset(root: str, cfg, repo_id: str = 'local/omx_dual_sim'):
+    """Create or resume the dataset with the camera file of cfg (SceneConfig).
+
+    The camera file is copied to meta_sim/cameras.yaml; appending with other camera
+    values is refused, since the images would not match.
+    """
+    import shutil
     from lerobot.datasets.lerobot_dataset import LeRobotDataset
+    want = features(cfg.cameras)
     if os.path.isfile(os.path.join(root, 'meta', 'info.json')):
-        return LeRobotDataset.resume(repo_id, root=root)
-    return LeRobotDataset.create(repo_id, fps, features(width, height), root=root,
-                                 robot_type=ROBOT_TYPE, use_videos=True)
+        ds = LeRobotDataset.resume(repo_id, root=root)
+        have = ds.meta.features
+        for k, v in want.items():
+            if k.startswith('observation.images.') and tuple(have[k]['shape']) != tuple(v['shape']):
+                raise ValueError(f'{root}: {k} is {tuple(have[k]["shape"])}, the camera file gives {v["shape"]}')
+        if ds.meta.fps != cfg.fps:
+            raise ValueError(f'{root}: dataset fps {ds.meta.fps}, the camera file gives {cfg.fps}')
+        return ds
+    ds = LeRobotDataset.create(repo_id, cfg.fps, want, root=root, robot_type=ROBOT_TYPE, use_videos=True)
+    os.makedirs(os.path.join(root, 'meta_sim'), exist_ok=True)
+    shutil.copyfile(cfg.cameras_file, os.path.join(root, 'meta_sim', 'cameras.yaml'))
+    return ds
 
 
 class EpisodeRecorder:
     """Call tick() after every control tick; frames are taken every 1/fps s of sim time."""
 
-    def __init__(self, root: str, sim: TowelSim, task: str, fps: int = FPS):
+    def __init__(self, root: str, sim: TowelSim, task: str):
         self.root = root
         self.sim = sim
         self.task = task
-        self.fps = fps
+        self.fps = sim.cfg.fps
         self.cams = Cameras(sim)
-        self.ds = open_dataset(root, sim.cfg.image_width, sim.cfg.image_height, fps)
+        self.ds = open_dataset(root, sim.cfg)
         self.active = False
         self.frames = 0
         self.next_t = 0.0

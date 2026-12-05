@@ -91,6 +91,65 @@ def find_mesh_dir() -> str | None:
     return None
 
 
+CAMERA_NAMES = ('top', 'side')   # dual_arm.CAMERAS, SPEC-300 image order
+
+
+def default_cameras_file() -> str:
+    return os.environ.get('OMX_SIM_CAMERAS') or os.path.join(REPO, 'sim', 'cameras.yaml')
+
+
+@dataclass
+class CameraSpec:
+    """One camera from sim/cameras.yaml. Lengths in mm, angles in degrees."""
+    pos_mm: tuple
+    yaw_deg: float = 0.0
+    pitch_deg: float = 0.0
+    roll_deg: float = 0.0
+    fovy_deg: float = 45.0
+    width: int = 320
+    height: int = 240
+
+    def axes(self):
+        """(right, up) unit vectors of the image in the world frame (MuJoCo xyaxes)."""
+        y, p, r = (math.radians(a) for a in (self.yaw_deg, self.pitch_deg, self.roll_deg))
+        f = np.array([math.cos(p) * math.cos(y), math.cos(p) * math.sin(y), -math.sin(p)])
+        right = np.array([math.sin(y), -math.cos(y), 0.0])
+        up = np.cross(right, f)
+        # roll clockwise as seen by the camera
+        right, up = right * math.cos(r) - up * math.sin(r), up * math.cos(r) + right * math.sin(r)
+        return right, up
+
+
+def load_cameras(path: str | None = None):
+    """(fps, {name: CameraSpec}) from the camera file. look_at_mm replaces yaw and pitch."""
+    import yaml
+    path = path or default_cameras_file()
+    with open(path, encoding='utf-8') as f:
+        doc = yaml.safe_load(f) or {}
+    fps = doc.get('fps')
+    if not isinstance(fps, (int, float)) or fps <= 0:
+        raise ValueError(f'{path}: fps must be a positive number')
+    cams = {}
+    for name in CAMERA_NAMES:
+        e = dict((doc.get('cameras') or {}).get(name) or {})
+        if 'pos_mm' not in e:
+            raise ValueError(f'{path}: cameras.{name}.pos_mm is missing')
+        pos = np.array(e['pos_mm'], float)
+        if 'look_at_mm' in e:
+            d = np.array(e.pop('look_at_mm'), float) - pos
+            e['yaw_deg'] = math.degrees(math.atan2(d[1], d[0])) if np.hypot(d[0], d[1]) > 1e-9 else e.get('yaw_deg', 90.0)
+            e['pitch_deg'] = math.degrees(math.atan2(-d[2], math.hypot(d[0], d[1])))
+        unknown = set(e) - {'pos_mm', 'yaw_deg', 'pitch_deg', 'roll_deg', 'fovy_deg', 'width', 'height'}
+        if unknown:
+            raise ValueError(f'{path}: cameras.{name}: unknown keys {sorted(unknown)}')
+        e['pos_mm'] = tuple(float(v) for v in pos)
+        spec = CameraSpec(**e)
+        if spec.width <= 0 or spec.height <= 0 or not 0 < spec.fovy_deg < 180:
+            raise ValueError(f'{path}: cameras.{name}: width, height and fovy_deg must be positive')
+        cams[name] = spec
+    return int(fps) if float(fps).is_integer() else float(fps), cams
+
+
 def default_guard_file() -> str:
     real = os.path.join(REPO, 'configs', 'guard.yaml')
     return real if os.path.isfile(real) else os.path.join(REPO, 'configs', 'guard.example.yaml')
@@ -108,14 +167,10 @@ class SceneConfig:
     cloth_radius: float = 2.0           # mm, half the simulated thickness (4 mm)
     cloth_selfcollide: str = 'auto'     # 'none' is faster but the folded layer sinks through the lower one
     leader_bases: tuple = ((-200.0, -500.0, 0.0), (200.0, -500.0, 0.0))
-    top_camera: tuple = (0.0, 250.0, 750.0)
-    side_camera: tuple = (500.0, 250.0, 250.0)
-    side_pitch_deg: float = 20.0
+    cameras_file: str = field(default_factory=default_cameras_file)   # sim/cameras.yaml
     mat_x: tuple = (-250.0, 250.0)
     mat_y: tuple = (80.0, 450.0)
     mat_thickness: float = 5.0
-    image_width: int = 320
-    image_height: int = 240
     timestep: float = 0.002
     finger_friction: float = 1.5
     impratio: float = 10.0
@@ -125,6 +180,9 @@ class SceneConfig:
     towel_friction: float = 0.8
     mesh_dir: str | None = field(default_factory=find_mesh_dir)
     leaders: bool = True
+
+    def __post_init__(self):
+        self.fps, self.cameras = load_cameras(self.cameras_file)
 
     @property
     def towel_corners(self):
@@ -244,12 +302,12 @@ class _Builder:
         mat_top = cfg.mat_thickness * mm
         towel_c = (0.0, (cfg.towel_near_y + cfg.towel_depth / 2) * mm, mat_top + cfg.cloth_radius * mm + 0.0005)
         sp = cfg.cloth_spacing * mm
-        s, c = math.sin(math.radians(cfg.side_pitch_deg)), math.cos(math.radians(cfg.side_pitch_deg))
         o = self.out
         o.append('<mujoco model="omx_four_arm_towel">')
         o.append('<compiler angle="radian" autolimits="true"/>')
         o.append(f'<option timestep="{cfg.timestep}" integrator="Euler" cone="elliptic" impratio="{cfg.impratio}"/>')
-        o.append(f'<visual><global offwidth="{max(1280, cfg.image_width)}" offheight="{max(960, cfg.image_height)}"/>'
+        o.append(f'<visual><global offwidth="{max([1280] + [c.width for c in cfg.cameras.values()])}" '
+                 f'offheight="{max([960] + [c.height for c in cfg.cameras.values()])}"/>'
                  '<quality shadowsize="2048"/><headlight ambient="0.45 0.45 0.45" diffuse="0.5 0.5 0.5"/></visual>')
         o.append('<default>'
                  '<default class="follower"><geom contype="1" conaffinity="1" condim="3" friction="0.6 0.005 0.0001"/></default>'
@@ -276,8 +334,10 @@ class _Builder:
         # Corner marks of the flat towel (drawn on the mat, no collision).
         for x, y in cfg.towel_corners:
             o.append(f'<site pos="{_v((x, y, mat_top))}" size="0.004 0.0003" type="cylinder" rgba="1 1 1 1"/>')
-        o.append(f'<camera name="top" pos="{_v(np.array(cfg.top_camera) * mm)}" xyaxes="1 0 0 0 1 0" fovy="42"/>')
-        o.append(f'<camera name="side" pos="{_v(np.array(cfg.side_camera) * mm)}" xyaxes="0 1 0 {-s:.6g} 0 {c:.6g}" fovy="62"/>')
+        for name, cam in cfg.cameras.items():
+            right, up = cam.axes()
+            o.append(f'<camera name="{name}" pos="{_v(np.array(cam.pos_mm) * mm)}" '
+                     f'xyaxes="{_v(np.round(right, 9))} {_v(np.round(up, 9))}" fovy="{cam.fovy_deg:.6g}"/>')
         o.append('<camera name="operator" pos="0 -0.85 0.55" xyaxes="1 0 0 0 0.5 0.866" fovy="55"/>')
         for arm in ARMS:
             self.arm(arm, layout.arms[arm].base_t, leader=False)

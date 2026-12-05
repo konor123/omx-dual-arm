@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 
 import numpy as np
@@ -92,9 +93,10 @@ def main(argv=None):  # pragma: no cover - needs ROS for the live mode
     ap.add_argument('--topic', choices=('trajectory', 'states'), default='trajectory')
     ap.add_argument('--record', metavar='DATASET_DIR')
     ap.add_argument('--task', default='Fold the towel in half (T1)')
+    ap.add_argument('--cameras', default=None, help='camera file (default sim/cameras.yaml)')
     ap.add_argument('--seconds', type=float, default=0.0, help='ROS mode: stop after this long (0 = Ctrl+C)')
     a = ap.parse_args(argv)
-    sim = TowelSim(SceneConfig())
+    sim = TowelSim(SceneConfig(**({'cameras_file': os.path.abspath(a.cameras)} if a.cameras else {})))
     recorder = None
     if a.record:
         from .record import EpisodeRecorder

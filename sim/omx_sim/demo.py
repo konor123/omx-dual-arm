@@ -29,13 +29,13 @@ def placement_for(seed: int, spread_mm: float, spread_deg: float):
 
 
 def _worker(args):
-    seed, spread_mm, spread_deg, width, height, fps = args
+    seed, spread_mm, spread_deg, cameras_file = args
     from .env import Cameras, TowelSim
     from .expert import HalfFoldExpert
     from .kin import arms_from_guard
     from .rollout import run_trial
     from .scene import SceneConfig
-    cfg = SceneConfig(image_width=width, image_height=height)
+    cfg = SceneConfig(cameras_file=cameras_file)
     sim = _worker.sim = getattr(_worker, 'sim', None) or TowelSim(cfg)
     cams = _worker.cams = getattr(_worker, 'cams', None) or Cameras(sim)
     kin = arms_from_guard(cfg.guard_file)
@@ -57,7 +57,7 @@ def _worker(args):
         tops.append(images['top'])
         sides.append(images['side'])
 
-    result = run_trial(sim, lambda t, s: expert(t), expert.duration + 0.4, fps=fps, cams=cams,
+    result = run_trial(sim, lambda t, s: expert(t), expert.duration + 0.4, cams=cams,
                        on_frame=on_frame)
     frames = {'state': np.array(states), 'action': np.array(actions),
               'top': np.array(tops), 'side': np.array(sides)}
@@ -67,7 +67,8 @@ def _worker(args):
 def main(argv=None):
     from dataclasses import asdict
 
-    from .record import FPS, open_dataset
+    from .record import open_dataset
+    from .scene import SceneConfig, default_cameras_file
 
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--out', required=True, help='dataset folder (created, or appended to)')
@@ -77,21 +78,20 @@ def main(argv=None):
     ap.add_argument('--seed', type=int, default=0, help='first trial seed (trial i uses seed + i)')
     ap.add_argument('--spread-mm', type=float, default=10.0, help='towel shift range, +- mm in x and y')
     ap.add_argument('--spread-deg', type=float, default=4.0, help='towel turn range, +- degrees')
-    ap.add_argument('--width', type=int, default=320)
-    ap.add_argument('--height', type=int, default=240)
-    ap.add_argument('--fps', type=int, default=FPS)
+    ap.add_argument('--cameras', default=default_cameras_file(),
+                    help='camera file: position, angle, image size, fps (default sim/cameras.yaml)')
     ap.add_argument('--keep-failed', action='store_true')
     a = ap.parse_args(argv)
 
     max_trials = a.max_trials or 6 * a.episodes
-    ds = open_dataset(a.out, a.width, a.height, a.fps)
+    ds = open_dataset(a.out, SceneConfig(cameras_file=os.path.abspath(a.cameras), mesh_dir=None))
     meta_dir = os.path.join(a.out, 'meta_sim')
     os.makedirs(meta_dir, exist_ok=True)
     log = open(os.path.join(meta_dir, 'episodes.jsonl'), 'a', encoding='utf-8')
     trials_log = open(os.path.join(meta_dir, 'trials.jsonl'), 'a', encoding='utf-8')
     kept = tried = passed = 0
     t0 = time.time()
-    jobs = ((a.seed + i, a.spread_mm, a.spread_deg, a.width, a.height, a.fps) for i in range(max_trials))
+    jobs = ((a.seed + i, a.spread_mm, a.spread_deg, os.path.abspath(a.cameras)) for i in range(max_trials))
     with mp.get_context('spawn').Pool(a.workers) as pool:
         for seed, place, result, frames in pool.imap_unordered(_worker, jobs):
             tried += 1

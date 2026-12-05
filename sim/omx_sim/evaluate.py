@@ -2,7 +2,7 @@
 
 Command path, as with `./omx start --no-leader` (SPEC-300 4.4):
 
-    policy (15 fps, 12 targets)
+    policy (fps of sim/cameras.yaml, 12 targets)
       -> gate: the policy gate's own checks from scripts/policy_gate.py with
          configs/dual_arm.yaml (or the example): joint range per arm (a step out of
          range is refused and the last target kept) and the per-joint step limit
@@ -84,6 +84,16 @@ class PolicyRunner:
         self.policy.eval()
         self.pre, self.post = make_pre_post_processors(self.policy.config, pretrained_path=path)
 
+    def check_cameras(self, cameras):
+        """Refuse a camera file whose image sizes differ from the ones the policy was trained on."""
+        for name, cam in cameras.items():
+            ft = self.policy.config.input_features.get(f'observation.images.{name}')
+            if ft is None:
+                raise SystemExit(f'정책에 {name} 영상 입력이 없습니다.')
+            if tuple(ft.shape) != (3, cam.height, cam.width):
+                raise SystemExit(f'{name} 영상 크기가 다릅니다: 정책 {tuple(ft.shape)[1:]}, 카메라 설정 {(cam.height, cam.width)}. '
+                                 '카메라 설정을 학습 때와 같게 하거나 다시 녹화·학습하세요.')
+
     def reset(self):
         self.policy.reset()
 
@@ -123,15 +133,29 @@ def main(argv=None):
     ap.add_argument('--out', required=True)
     ap.add_argument('--device', default=None)
     ap.add_argument('--videos', type=int, default=3, help='save top+side video of the first N trials')
+    ap.add_argument('--cameras', default=None, help='camera file (default sim/cameras.yaml)')
     a = ap.parse_args(argv)
     if not a.expert and not a.policy:
         ap.error('--policy or --expert')
 
     os.makedirs(a.out, exist_ok=True)
-    sim = TowelSim(SceneConfig())
+    cfg = SceneConfig(cameras_file=os.path.abspath(a.cameras)) if a.cameras else SceneConfig()
+    sim = TowelSim(cfg)
     cams = Cameras(sim)
     gate_path, limits, max_step = gate_config()
     runner = PolicyRunner(a.policy, a.device) if a.policy else None
+    if runner is not None:
+        runner.check_cameras(cfg.cameras)
+        info = os.path.join(a.policy, 'train_config.json')
+        if os.path.isfile(info):
+            with open(info, encoding='utf-8') as f:
+                root = (json.load(f).get('dataset') or {}).get('root')
+            meta = os.path.join(root or '', 'meta', 'info.json')
+            if root and os.path.isfile(meta):
+                with open(meta, encoding='utf-8') as f:
+                    fps = json.load(f)['fps']
+                if fps != cfg.fps:
+                    raise SystemExit(f'학습 데이터 {fps} fps, 카메라 설정 {cfg.fps} fps. 같게 하세요.')
     rows = []
     for i in range(a.trials):
         seed = a.seed + i
@@ -145,7 +169,7 @@ def main(argv=None):
 
             def on_frame(s, images):
                 if i < a.videos:
-                    frames.append(np.concatenate([images['top'], images['side']], axis=1))
+                    frames.append(side_by_side(images['top'], images['side']))
                 gate.offer(runner(s.follower_q(), images, TASK))
 
             def leader_fn(t, s):
@@ -163,11 +187,11 @@ def main(argv=None):
             except ValueError as e:      # no feasible path for this towel placement: counted as a failure
                 ex = None
                 result = {**judge(sim), 'half_fold': 'fail', 'fail_reason': f'expert: {e}', 'sim_s': 0.0,
-                          'wall_s': 0.0, 'guard_rejects': 0, 'guard_stops': 0}
+                          'wall_s': 0.0, 'guard_rejects': 0, 'guard_stops': 0, 'stage': 'expert_infeasible'}
 
             def on_frame(s, images):
                 if i < a.videos:
-                    frames.append(np.concatenate([images['top'], images['side']], axis=1))
+                    frames.append(side_by_side(images['top'], images['side']))
 
             if ex is not None:
                 result = run_trial(sim, lambda t, s: ex(t), TRIAL_S, cams=cams, on_frame=on_frame)
@@ -175,10 +199,10 @@ def main(argv=None):
                **{k: v for k, v in result.items() if not isinstance(v, list)}}
         rows.append(row)
         print(f"[{i + 1}/{a.trials}] {row['half_fold']} 왼 {row['edge_err_left_mm']} mm 오른 {row['edge_err_right_mm']} mm "
-              f"겹침 {row['far_over_near']} 거부 {row.get('gate_refused', 0)} 충돌방지 {row['guard_rejects']}/{row['guard_stops']} "
+              f"단계 {row.get('stage')} 겹침 {row['far_over_near']} 거부 {row.get('gate_refused', 0)} 충돌방지 {row['guard_rejects']}/{row['guard_stops']} "
               f"({row['wall_s']} s)", flush=True)
         if frames:
-            save_video(os.path.join(a.out, f'trial_{i + 1:02d}.mp4'), frames, 15)
+            save_video(os.path.join(a.out, f'trial_{i + 1:02d}.mp4'), frames, cfg.fps)
     keys = list(dict.fromkeys(k for r in rows for k in r))
     with open(os.path.join(a.out, 'trials.csv'), 'w', newline='', encoding='utf-8') as f:
         w = csv.DictWriter(f, fieldnames=keys)
@@ -193,6 +217,7 @@ def main(argv=None):
         'median_far_over_near': round(float(np.median([r['far_over_near'] for r in rows])), 3),
         'released': sum(r.get('fail_reason') != 'not_released' for r in rows),
         'guard_stops': sum(r['guard_stops'] > 0 for r in rows),
+        'stages': {k: sum(r.get('stage') == k for r in rows) for k in dict.fromkeys(r.get('stage') for r in rows)},
         'gate_config': os.path.relpath(gate_path, REPO), 'seeds': [a.seed, a.seed + a.trials - 1],
         'criterion': 'SPEC-400 half_fold: both moved corners within 15 mm, first frame grippers open and 50 mm away',
     }
@@ -201,6 +226,12 @@ def main(argv=None):
     print(json.dumps(summary, ensure_ascii=False))
     cams.close()
     return 0
+
+
+def side_by_side(a, b):
+    h = max(a.shape[0], b.shape[0])
+    pad = [np.pad(x, ((0, h - x.shape[0]), (0, 0), (0, 0))) for x in (a, b)]
+    return np.concatenate(pad, axis=1)
 
 
 def save_video(path, frames, fps):

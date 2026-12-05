@@ -5,6 +5,7 @@ import pytest
 from omx_sim import fold_check
 from omx_sim.evaluate import Gate, gate_config, wilson
 from omx_sim.record import features
+from omx_sim.scene import SceneConfig
 from omx_sim.train import command
 from dual_arm import DUAL_JOINTS
 
@@ -87,7 +88,7 @@ def test_gate_refuses_out_of_range_and_clamps_steps():
 
 
 def test_dataset_features_match_omx_dual():
-    f = features(320, 240)
+    f = features(SceneConfig(mesh_dir=None).cameras)
     assert f['observation.state']['names'] == list(DUAL_JOINTS)
     assert f['action']['names'] == list(DUAL_JOINTS)
     assert list(k for k in f if k.startswith('observation.images.')) == [
@@ -102,3 +103,17 @@ def test_train_command_uses_act_chunk_50():
 
 def test_wilson_interval():
     assert wilson(21, 30) == pytest.approx((0.521, 0.833), abs=0.002)
+
+
+def test_failure_stage():
+    from omx_sim.rollout import stage
+    base = {'half_fold': 'fail', 'far_lift_mm': [40, 40], 'far_travel_mm': [190, 190], 'on_mat': True,
+            'end_worse_corner_mm': 30}
+    assert stage(dict(base, far_lift_mm=[40, 5])) == 'grasp'
+    assert stage(dict(base, far_travel_mm=[190, 60])) == 'carry'
+    assert stage(dict(base, fail_reason='not_released')) == 'release'
+    assert stage(dict(base, on_mat=False)) == 'off_mat'
+    assert stage(base) == 'place'
+    assert stage(dict(base, half_fold='pass', end_worse_corner_mm=8)) == 'pass'
+    assert stage(dict(base, half_fold='pass')) == 'pass_dragged'
+    assert stage(dict(base, half_fold='pass', fail_reason='guard_stop')) == 'guard_stop'

@@ -224,11 +224,11 @@ class TowelSim:
 class Cameras:
     """Offscreen top and side images (RGB uint8)."""
 
-    def __init__(self, sim: TowelSim, width: int | None = None, height: int | None = None):
+    def __init__(self, sim: TowelSim):
         self.sim = sim
-        w = width or sim.cfg.image_width
-        h = height or sim.cfg.image_height
-        self.renderer = mujoco.Renderer(sim.model, h, w)
+        # one renderer per image size of sim/cameras.yaml
+        self.sizes = {n: (c.height, c.width) for n, c in sim.cfg.cameras.items()}
+        self.renderers = {hw: mujoco.Renderer(sim.model, *hw) for hw in set(self.sizes.values())}
         self.option = mujoco.MjvOption()
         # The real cameras do not see the leaders or the operator (PLAN.md 3.5).
         self.option.geomgroup[:] = 1
@@ -236,8 +236,10 @@ class Cameras:
         self.option.geomgroup[3] = 0   # collision boxes
 
     def grab(self, name: str) -> np.ndarray:
-        self.renderer.update_scene(self.sim.data, name, scene_option=self.option)
-        return self.renderer.render().copy()
+        r = self.renderers[self.sizes[name]]
+        r.update_scene(self.sim.data, name, scene_option=self.option)
+        return r.render().copy()
 
     def close(self):
-        self.renderer.close()
+        for r in self.renderers.values():
+            r.close()
