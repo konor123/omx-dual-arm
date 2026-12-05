@@ -36,6 +36,7 @@ import math
 import os
 import re
 import sys
+import tempfile
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
@@ -69,6 +70,53 @@ STATE_WAIT = 30.0     # s the joint1 checks wait for joint states and the guard
 BEFORE_START_POSE, BEFORE_LEADER, BEFORE_READY = 1, 2, 3
 
 
+sys.path.insert(0, os.path.join(REPO_ROOT, 'scripts'))
+import gripper_map  # noqa: E402
+
+
+def gripper_scale_offset(sets_file, name, entry, reversed_=True):
+    """(scale, offset) from the set's leader_gripper_map, or None (scripts/gripper_map.py)."""
+    try:
+        return gripper_map.scale_offset(entry, reversed_)
+    except ValueError as error:
+        raise RuntimeError(f'{sets_file}: set "{name}": {error}') from None
+
+
+def leader_gripper_reversed(bringup_config):
+    """Whether upstream reverses the leader gripper before it is sent (reverse_joints)."""
+    path = os.path.join(bringup_config, 'omx_l_leader_ai', 'hardware_controller_manager.yaml')
+    with open(path, encoding='utf-8') as f:
+        for doc in yaml.safe_load_all(f):
+            params = ((doc or {}).get('/**', {}).get('joint_trajectory_command_broadcaster', {})
+                      .get('ros__parameters', {}))
+            if 'reverse_joints' in params:
+                return 'gripper_joint_1' in params['reverse_joints']
+    return False
+
+
+def broadcaster_has_scales():
+    """True when the installed command broadcaster knows the scales parameter (the patch)."""
+    from ament_index_python.packages import get_package_prefix
+    lib = os.path.join(get_package_prefix('om_joint_trajectory_command_broadcaster'),
+                       'lib', 'libjoint_trajectory_command_broadcaster.so')
+    try:
+        with open(lib, 'rb') as f:
+            return b'scales' in f.read()
+    except OSError:
+        return False
+
+
+def leader_map_file(scale, offset):
+    """Parameter file setting the leader command broadcaster gripper scale and offset."""
+    n = len(ALL_JOINTS) - 1
+    data = {'/**': {'joint_trajectory_command_broadcaster': {'ros__parameters': {
+        'scales': [1.0] * n + [scale], 'offsets': [0.0] * n + [offset]}}}}
+    f = tempfile.NamedTemporaryFile('w', prefix='omx_leader_gripper_', suffix='.yaml', delete=False)
+    with f:
+        yaml.safe_dump(data, f)
+    return f.name
+
+
 def load_sets(sets_file, selection):
     """Return {name: {leader_port, follower_port}} for the sets to start."""
     if not os.path.isfile(sets_file):
@@ -92,6 +140,7 @@ def load_sets(sets_file, selection):
             if not isinstance(entry, dict) or not entry.get(key):
                 raise RuntimeError(f'{sets_file}: set "{name}" needs {key}.')
             ports.append(os.path.realpath(entry[key]))
+        gripper_scale_offset(sets_file, name, entry)
     if len(set(ports)) != len(ports):
         raise RuntimeError(f'{sets_file}: the same port is used more than once.')
 
@@ -351,6 +400,12 @@ def one_set(name, ports, use_mock, options, sequence):
             output='screen',
         )
 
+    gripper = gripper_scale_offset(
+        'configs/sets.yaml', name, ports, leader_gripper_reversed(bringup_config))
+    if gripper and not use_mock and not broadcaster_has_scales():
+        raise RuntimeError(
+            f'set "{name}" has leader_gripper_map, but the installed command broadcaster has no '
+            'scales parameter. Run ./omx setup (it applies patches/open_manipulator).')
     leader_urdf = robot_description(
         'omx_l', ports['leader_port'], use_mock, options['mock_initial'].get((name, 'leader')))
     leader_control = Node(
@@ -361,6 +416,7 @@ def one_set(name, ports, use_mock, options, sequence):
             {'robot_description': leader_urdf},
             os.path.join(
                 bringup_config, 'omx_l_leader_ai', 'hardware_controller_manager.yaml'),
+            *([leader_map_file(*gripper)] if gripper else []),
         ],
         output='both',
     )

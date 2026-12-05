@@ -98,6 +98,24 @@ confirm() {
 
 # ---------------------------------------------------------------- setup
 
+apply_robot_patches() {   # applies patches/open_manipulator to the robot software once, then rebuilds what changed
+    local p built=""
+    for p in "$REPO"/patches/open_manipulator/*.patch; do
+        [ -e "$p" ] || continue
+        if git -C "$ROBOT_DIR" apply --reverse --check "$p" 2>/dev/null; then
+            continue   # already applied
+        fi
+        git -C "$ROBOT_DIR" apply "$p" || die "패치를 적용하지 못했습니다: $(basename "$p"). $ROBOT_DIR 의 변경을 확인하세요."
+        say "  패치 적용: $(basename "$p")"
+        built=1
+    done
+    if [ -n "$built" ] || ! rexec sh -c 'grep -q scales "$(ls /root/ros2_ws/install/om_joint_trajectory_command_broadcaster/lib/*.so)"' 2>/dev/null; then
+        docker exec "$ROBOT" bash -ic 'cd /root/ros2_ws && colcon build --packages-select om_joint_trajectory_command_broadcaster' \
+            >/dev/null 2>&1 || die "패치한 명령 브로드캐스터를 빌드하지 못했습니다."
+        say "  명령 브로드캐스터를 다시 빌드했습니다."
+    fi
+}
+
 cmd_setup() {
     say "[1/5] Docker와 Git"
     command -v git >/dev/null || die "Git이 없습니다: sudo apt install git"
@@ -120,6 +138,7 @@ cmd_setup() {
     say "[2/5] 로봇 소프트웨어"
     [ -d "$ROBOT_DIR" ] || git clone https://github.com/ROBOTIS-GIT/open_manipulator "$ROBOT_DIR" || die "받지 못했습니다."
     running "$ROBOT" || (cd "$ROBOT_DIR/docker" && ./container.sh start) || die "로봇 컨테이너를 시작하지 못했습니다."
+    apply_robot_patches
 
     say "[3/5] Cyclo Intelligence"
     if [ ! -d "$CYCLO_DIR" ]; then

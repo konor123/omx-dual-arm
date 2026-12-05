@@ -9,7 +9,7 @@ limits:
   joint3: [-1.52, 1.62]          # 3번 모터 Min/Max Position Limit 1024, 3140 안쪽
   joint4: [-3.0, 3.0]
   joint5: [-3.0, 3.0]
-  gripper_joint_1: [-0.1, 1.1]   # upstream의 닫힘 0, 열림 1에 0.1씩 여유
+  gripper_joint_1: [-0.11, 1.1]  # 팔로워 기계적 닫힘 끝 약 -0.106(sets.yaml leader_gripper_map 닫힘 -0.10), upstream 열림 1.0에 0.1 여유
 
 # 관절별 한 스텝 이동량 상한 rad. Cyclo 제어 주기 100 Hz에서 0.01 rad/스텝은 1 rad/s다.
 max_step:
