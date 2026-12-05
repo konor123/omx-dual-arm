@@ -1,6 +1,6 @@
 # SPEC-000 system
 
-- 버전: v0.1
+- 버전: v0.2
 - 근거: PLAN.md 3.4, 3.5절, 4절 머리, 8, 9절
 - REQ 영역: SYS
 
@@ -8,6 +8,7 @@
 
 | 버전 | 날짜 | 내용 |
 |---|---|---|
+| v0.2 | 2026-12-05 | PLAN.md 3.5절 배치를 실측한 축 간격 270 mm로 고침(REQ-SYS-001). `guard.example.yaml`은 300 mm 예시로 둠. 충돌 방지 기본 꺼짐(SPEC-100 v0.4)에 맞춰 TC-SYS-006-01과 오류 표를 충돌 방지를 켰을 때로 한정 |
 | v0.1 | 2026-12-04 | 좌표·단위·이름 규칙, 설정 파일, 작업 표시와 실행 확인, 시험 수준, 저장소 규칙, 기록 파일 공통 형식 |
 
 ## 1. 목적·범위
@@ -20,7 +21,7 @@
 |---|---|---|
 | `configs/sets.yaml` | 넣지 않음 | 세트 이름, 리더·팔로워 보드 포트, 카메라 장치와 설정(SPEC-100 4.5절), 데이터 폴더 `data_dir` |
 | `configs/guard.yaml` | 넣지 않음 | 팔로워 베이스 위치와 방향, 충돌 방지 기준값(README 「충돌 방지」) |
-| `configs/sets.example.yaml`, `configs/guard.example.yaml` | 넣음 | 위 두 파일의 예시. 실제 포트와 시리얼은 `<...>` 자리표시로 둔다. `guard.example.yaml`은 PLAN.md 3.5절 배치로 적는다 |
+| `configs/sets.example.yaml`, `configs/guard.example.yaml` | 넣음 | 위 두 파일의 예시. 실제 포트와 시리얼은 `<...>` 자리표시로 둔다. `guard.example.yaml`은 두 팔로워를 300 mm 떨어뜨려 나란히 놓은 예시다 |
 | `configs/poses.yaml` | 넣음 | 에피소드 시작 자세, 끝 자세, 기다리는 자세. 과제 정의서의 값을 프로그램이 읽는 형식으로 옮긴 것이다(SPEC-300 4.5절) |
 | `docs/`, `eval/`의 기록, 과제 정의서, 기준 사진, 작업대 배치 사진 | 넣음 | SPEC-400 |
 | `data_dir` 아래 | 넣지 않음 | 데이터셋, 모델, 영상 원본, 모터 상태 기록 원본 |
@@ -43,7 +44,7 @@
 
 ### 4.1 좌표와 단위
 
-- REQ-SYS-001: `configs/guard.yaml`의 `base`, `yaw`와 기록 파일의 좌표는 3절의 작업대 좌표를 쓴다. PLAN.md 3.5절의 출발값 배치에서 `left`는 `base: [-150, 0, 0]`, `right`는 `base: [150, 0, 0]`, 둘 다 `yaw: 90`이다. 현장에서 잰 값으로 고친다(`TODOs.md`).
+- REQ-SYS-001: `configs/guard.yaml`의 `base`, `yaw`와 기록 파일의 좌표는 3절의 작업대 좌표를 쓴다. PLAN.md 3.5절 배치(축 간격 270 mm, 2026-12-05 실측)에서 `left`는 `base: [-135, 0, 0]`, `right`는 `base: [135, 0, 0]`, 둘 다 `yaw: 90`이다. `configs/guard.yaml`은 현장에서 잰 값으로 만든다(`TODOs.md`).
 - REQ-SYS-002: 설정 파일, 기록 파일, 문서의 값은 3절의 단위를 쓴다. 기록 파일의 열 이름에는 단위를 붙인다(`_mm`, `_deg`, `_s`, `_c`, `_v`, `_pct`, `_ma`). ROS 메시지와 정책의 관절 값은 rad이고, 읽고 쓰는 곳에서 바꾼다.
 
 ### 4.2 이름
@@ -90,7 +91,7 @@
 |---|---|
 | `configs/sets.yaml`이 없다, 또는 세트가 하나도 없다 | 설정이 필요한 명령은 두 경우를 구별해 알리고 `./omx ports` 실행을 안내한 뒤 종료 코드 1로 끝난다 |
 | 양팔 파이프라인을 쓰는데 세트 이름이 `left`, `right`가 아니다 | `omx_dual`을 등록하지 않고 알린다(SPEC-300 4.1절) |
-| 두 세트를 켠 동안 충돌 방지가 아닌 노드가 팔로워 컨트롤러 입력으로 보낸다 | 충돌 방지가 경고를 남긴다(README 「충돌 방지」). 시험에서는 실패로 본다 |
+| 충돌 방지를 켜고 두 세트를 켠 동안 충돌 방지가 아닌 노드가 팔로워 컨트롤러 입력으로 보낸다 | 충돌 방지가 경고를 남긴다(README 「충돌 방지」). 시험에서는 실패로 본다 |
 | 실행 확인 입력이 없거나 끊긴다 | 진행하지 않고 종료 코드 1 (REQ-SYS-007) |
 
 ## 7. 성공 판정
@@ -102,12 +103,12 @@
 
 | TC | 수준 | 내용 | 기대 |
 |---|---|---|---|
-| TC-SYS-001-01 | U | PLAN.md 3.5절의 `guard.yaml`을 `omx_collision_guard.layout.load`로 읽고, 두 팔의 1번 관절이 0일 때 팔이 뻗는 방향을 구한다 | 두 팔 모두 +Y를 본다. 읽은 길이(m)를 mm로 바꾸면 `left` 베이스 X는 −150, `right`는 150 |
+| TC-SYS-001-01 | U | `configs/guard.example.yaml`(300 mm 예시)을 `omx_collision_guard.layout.load`로 읽고, 두 팔의 1번 관절이 0일 때 팔이 뻗는 방향을 구한다 | 두 팔 모두 +Y를 본다. 읽은 길이(m)를 mm로 바꾸면 `left` 베이스 X는 −150, `right`는 150 |
 | TC-SYS-001-02 | R | PLAN.md 1단계 9번의 표시한 점에 그리퍼 끝을 대고, 두 그리퍼를 맞대어 `./omx guard`로 읽는다 | 점마다 오차와 맞댄 간격을 기록했다. 10 mm를 넘으면 `base`, `yaw`를 고친다. 두 팔의 오차를 더한 만큼 늘린 `clearance`를 기록했다. 손가락 끝에 덧대기를 붙이면 다시 잰다 |
 | TC-SYS-003-01 | U | 양팔 설정을 만드는 함수에 세트 `a`, `b`를 넘긴다. 따로 `right`, `left` 순서로 넘긴다 | 앞은 거부하고 세트 이름을 알린다. 뒤는 `left`부터 놓인 설정이 나온다 |
 | TC-SYS-004-01 | U | 관절 순서를 섞은 `JointState`(이름과 값)를 12개 값으로 놓는 함수에 넣는다 | 3절의 순서로 나온다. 이름이 빠지면 오류다 |
 | TC-SYS-005-01 | R | `./omx ports`로 카메라를 고른다 | `configs/sets.yaml`의 `cameras`에 `top`, `side`가 있다 |
-| TC-SYS-006-01 | M | 두 세트를 가상 하드웨어로 켜고 `ros2 topic info -v /left/arm_controller/joint_trajectory`, `/right/...`를 본다 | 보내는 쪽은 충돌 방지 노드 하나다 |
+| TC-SYS-006-01 | M | 두 세트를 가상 하드웨어로 `--guard`와 함께 켜고 `ros2 topic info -v /left/arm_controller/joint_trajectory`, `/right/...`를 본다 | 보내는 쪽은 충돌 방지 노드 하나다 |
 | TC-SYS-007-01 | M | `./omx start`, `./omx pose`, `./omx stop`의 확인 단계에 빈 입력 끝(EOF)을 넣는다. 따로, 실제 하드웨어 설정에서 `./omx start -y`, `./omx stop -y`를 실행한다 | 빈 입력 끝은 진행하지 않고 종료 코드 1. `-y`는 확인 질문 없이 진행한다 |
 | TC-SYS-008-01 | U | 시험 함수 이름과 docstring에서 TC ID를 모아 각 SPEC 8절의 U 시험과 대조한다 | 8절의 U 시험마다 시험 함수가 하나 이상 있고, 8절에 없는 TC ID를 쓴 시험이 없다 |
 | TC-SYS-009-01 | U | 아래 명령으로 저장소를 찾는다 | 일치하는 줄이 없다 |

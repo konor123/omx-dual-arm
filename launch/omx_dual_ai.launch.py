@@ -15,7 +15,7 @@ With leader:=false only the followers start, as upstream omx_f_follower_ai.launc
 With two or more sets the collision guard (omx_collision_guard) sits between
 /<set>/leader/joint_trajectory and each follower, and checks every start pose
 path before it runs. It needs configs/guard.yaml. guard:=false turns it off
-(./omx start --no-guard); guard:=auto is taken only with mock hardware.
+(./omx start passes false unless --guard); guard:=auto is taken only with mock hardware.
 
 joint1 of the arms is checked at three points: before any follower moves by
 itself (all followers, before every start pose), before a leader is connected
@@ -604,7 +604,7 @@ def launch_setup(context):
     if mode == 'auto' and not use_mock:
         raise RuntimeError(
             'guard:=auto is taken only with mock hardware. With the arms give guard:=true, '
-            'or guard:=false to run without the collision guard (./omx start --no-guard).')
+            'or guard:=false to run without the collision guard (./omx start without --guard).')
     options['guard'] = use_guard(mode, options['guard_file'], list(sets))
     initial = LaunchConfiguration('mock_initial').perform(context).strip()
     if initial and not use_mock:

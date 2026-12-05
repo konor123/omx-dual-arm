@@ -10,7 +10,7 @@ Lengths are in mm and angles in degrees. Self-collision with the arm's own base
 uses the capsule model of omx_collision_guard, which is larger than the real parts.
 The PLAN.md values (sections 3.2 and 3.5) come from the defaults:
 
-    python3 examples/towel_layout.py --spacing 300 --width 300 --depth 200 --near-y 150
+    python3 examples/towel_layout.py --spacing 270 --width 300 --depth 215 --near-y 150 --step 1
 """
 import argparse
 import math
@@ -207,9 +207,9 @@ def wait_gaps(lay, wait):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('--spacing', type=float, default=300.0, help='distance between the two joint-1 axes')
+    parser.add_argument('--spacing', type=float, default=270.0, help='distance between the two joint-1 axes')
     parser.add_argument('--width', type=float, default=300.0, help='towel width along X')
-    parser.add_argument('--depth', type=float, default=200.0, help='towel depth along Y')
+    parser.add_argument('--depth', type=float, default=215.0, help='towel depth along Y')
     parser.add_argument('--near-y', type=float, default=150.0, help='Y of the towel edge nearest the bases')
     parser.add_argument('--inset', type=float, default=30.0, help='fold 1 grasp point inset from the corner along X')
     parser.add_argument('--grasp', type=float, default=15.0, help='grasp depth inside the edge')

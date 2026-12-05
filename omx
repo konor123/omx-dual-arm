@@ -32,10 +32,10 @@ usage() {
   guard            팔로워의 위치와 두 팔 사이 간격을 보여 준다 (팔이 꺼진 상태에서 configs/guard.yaml 확인)
   joints [세트...] 팔이 꺼진 상태에서 네 팔의 관절 값과 공급 전압을 읽기만 해서 보여 준다
   monitor          모터 상태 기록을 지켜본다. 경보와 기록 끊김을 크게 알린다 (구동 중 터미널 앞에 띄워 둔다)
-  pose <이름>      두 팔로워를 configs/poses.yaml 의 자세(start, end, wait)로 한 팔씩 옮긴다 (--no-leader 로 켠 뒤)
+  pose <이름>      두 팔로워를 configs/poses.yaml 의 자세(start, end, wait)로 한 팔씩 옮긴다 (--no-leader --guard 로 켠 뒤)
 
 start 옵션: --no-leader (리더 없이 팔로워만. 학습한 모델로 움직일 때)
-           --no-guard  (충돌 방지 끔. 두 팔이 부딪혀도 막지 않는다)
+           --guard     (두 세트일 때 충돌 방지를 켠다. configs/guard.yaml 필요. 기본은 꺼짐이고 ./omx pose 는 켰을 때만 된다)
             --no-ui (웹 화면 생략)  -y (확인 질문 생략)
             --no-monitor (모터 상태 기록을 켜지 않는다. 기록이 제어 주기에 주는 영향을 잴 때만)
 pose 옵션:  -y (확인 질문 생략)  --poses-file <컨테이너 안 경로> (시험용)
@@ -285,13 +285,14 @@ start_failed() {   # ends ./omx start when the launch log shows a failure
 }
 
 cmd_start() {
-    local ui=1 leader=1 monitor=1 guard=1 sets=() arg
+    local ui=1 leader=1 monitor=1 guard=0 sets=() arg
     for arg in "$@"; do
         case "$arg" in
             --no-ui) ui=0 ;;
             --no-monitor) monitor=0 ;;
             --no-leader) leader=0 ;;
-            --no-guard) guard=0 ;;
+            --guard) guard=1 ;;
+            --no-guard) guard=0 ;;   # the default; still taken
             -y) ASSUME_YES=1 ;;
             -*) die "모르는 옵션: $arg" ;;
             *) sets+=("$arg") ;;
@@ -307,12 +308,12 @@ cmd_start() {
     selected="$(echo "$names" | paste -sd, -)"
     count_sets="$(echo "$names" | wc -l)"
     if [ "$count_sets" -gt 1 ] && [ "$guard" = 0 ]; then
-        warn "충돌 방지: 꺼짐 (--no-guard). 두 팔이 서로 부딪혀도 아무것도 막지 않습니다."
+        warn "충돌 방지: 꺼짐 (기본). 두 팔이 서로 부딪혀도 아무것도 막지 않습니다. 켜려면 --guard"
         warn "  ./omx pose 는 충돌 방지가 있어야 동작하므로 쓸 수 없습니다."
         confirm "두 팔이 부딪힐 수 있는 자리에서는 손을 비상 정지(./omx stop)에 두세요."
     elif [ "$count_sets" -gt 1 ]; then
         [ -f "$REPO/configs/guard.yaml" ] \
-            || die "두 세트 이상을 켜려면 configs/guard.yaml 이 있어야 합니다. configs/guard.example.yaml 을 복사해 팔로워가 선 자리를 적으세요 (README의 '충돌 방지')."
+            || die "--guard 로 두 세트 이상을 켜려면 configs/guard.yaml 이 있어야 합니다. configs/guard.example.yaml 을 복사해 팔로워가 선 자리를 적으세요 (README의 '충돌 방지')."
         config guard-check $names || die "configs/guard.yaml 을 고친 뒤 다시 시작하세요 (README의 '충돌 방지')."
         say "충돌 방지: 켜짐 (configs/guard.yaml)"
     fi
@@ -621,10 +622,10 @@ cmd_pose() {
     done
     [ "${#args[@]}" -gt 0 ] || die "사용법: ./omx pose <자세 이름>. 자세는 configs/poses.yaml 의 start, end, wait 입니다."
     need_robot
-    arms_up || die "팔이 꺼져 있습니다. ./omx start --no-leader 로 두 세트를 켠 뒤 실행하세요."
+    arms_up || die "팔이 꺼져 있습니다. ./omx start --no-leader --guard 로 두 세트를 켠 뒤 실행하세요."
     env="$(rexec cat "$RUN/start.env" 2>/dev/null)"
-    echo "$env" | grep -qx 'LEADER=1' && die "리더가 연결돼 있습니다. ./omx stop 뒤 ./omx start --no-leader 로 켜세요."
-    echo "$env" | grep -qx 'GUARD=0' && die "충돌 방지가 꺼져 있어(--no-guard) 자세 이동을 할 수 없습니다. ./omx stop 뒤 --no-guard 없이 켜세요."
+    echo "$env" | grep -qx 'LEADER=1' && die "리더가 연결돼 있습니다. ./omx stop 뒤 ./omx start --no-leader --guard 로 켜세요."
+    echo "$env" | grep -qx 'GUARD=0' && die "충돌 방지가 꺼져 있어 자세 이동을 할 수 없습니다. ./omx stop 뒤 ./omx start --no-leader --guard 로 켜세요."
     sync_repo
     local confirm=--confirm
     { echo "$env" | grep -qx 'MOCK=1' || [ "${ASSUME_YES:-0}" = 1 ]; } && confirm=""
