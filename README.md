@@ -157,6 +157,51 @@ cd omx-dual-arm
 
 한 세트만 켜면 충돌 방지는 꺼진다. 꺼진 팔의 위치를 알 수 없어서다.
 
+## 바닥 충돌 방지
+
+바닥 충돌 방지(`omx_floor_guard`)는 기본으로 켜져 있다. 한 세트든 두 세트든 팔로워로 가는 명령(리더, 웹 화면의 모델 추론, 정책 명령 관문, `./omx pose`)은 모두 이것을 거친다. 충돌 방지를 켰으면 바닥 충돌 방지를 거친 명령이 충돌 방지로 간다. `./omx start`가 `바닥 충돌 방지: 켜짐`과 세트별 제한을 출력한다.
+
+1. 명령한 자세에서 팔로워의 가장 낮은 점이 바닥에서 3 mm보다 낮으면, 그 자세를 3 mm 높이까지 곧장 위로 올려 보낸다. 2\~4번 관절만 바꿔 손목을 수직으로 올리므로 그리퍼의 앞뒤·좌우 위치와 기울기, 1번 관절, 5번 관절(손목 돌림), 그리퍼 열림은 명령 그대로다. 리더를 바닥 아래로 누른 채 옆으로 움직이면 팔로워는 바닥 위 3 mm에서 옆으로 따라간다. 막는 것은 아래로 가는 움직임뿐이고, 팔을 세우거나 명령을 버리지 않는다.
+2. 명령이 다시 3 mm 위로 올라오면 그대로 보낸다. 경계에서 팔로워가 튀지 않는다.
+3. 팔을 거의 끝까지 뻗어 손목을 제자리에서 더 올릴 수 없으면, 올릴 수 있는 만큼 올린 뒤 2\~4번 관절을 가장 적게 바꿔 3 mm에 맞춘다. 이때는 그리퍼가 조금 몸 쪽으로 당겨진다.
+4. 여러 점으로 된 궤적(`./omx pose`)은 점 사이 경로가 3 mm 아래로 처지는 곳에 올린 점을 끼워 넣는다.
+5. 가장 낮은 점은 공식 OMX-F 3D 모델의 실제 모양(2\~7번 링크)으로 구한다. 손가락 끝까지 들어간다. 그리퍼에 든 물체는 따지지 않는다.
+6. 켜져 있는 동안 바닥 충돌 방지 프로그램이 끝나면 팔로워는 새 명령을 받지 않는다. launch가 팔로워에 지금 자세를 보내고 진행 중인 궤적 액션을 취소한 뒤 `stop confirmed`나 `stop not confirmed`를 남기고, `./omx start`도 끝난다. 그때는 팔로워를 손으로 받치고 `./omx stop`을 실행한다.
+
+제한은 명령에 걸린다. 팔이 무게로 처지거나 관절 영점이 어긋나면 실제 높이는 몇 mm 다를 수 있다. 처음 쓸 때와 바닥(매트)을 바꿨을 때 아래 「바닥 확인」을 한다.
+
+녹화되는 행동은 바닥 충돌 방지를 거치기 전의 리더 명령이고, 상태는 팔로워의 실제 값이다. 추론 때는 모델의 목표도 같은 방식으로 올려 보낸다.
+
+`configs/poses.yaml`의 자세가 바닥에서 3 mm보다 낮으면 팔로워가 그 자세에 이르지 못해 `./omx pose`가 도착하지 않았다며 멈춘다. 자세는 바닥 위로 적는다.
+
+시작 자세는 궤적 액션으로 가므로 바닥 충돌 방지를 거치지 않는다. 시작 자세는 팔을 세우는 자세라 바닥에 닿지 않는다.
+
+`./omx start --no-floor`로 끈다. 시작할 때 경고하고 한 번 확인을 받는다(`-y`로 생략).
+
+### configs/floor.yaml
+
+없어도 된다. 없으면 모든 세트가 베이스 바닥면을 바닥으로 보고 3 mm를 띄운다. 그리퍼 아래에만 매트를 깔았거나 팔을 받침 위에 세웠으면 `configs/floor.example.yaml`을 `configs/floor.yaml`로 복사해 고친다. 길이는 mm다.
+
+| 키 | 뜻 |
+|---|---|
+| `margin` | 가장 낮은 점이 바닥에서 떨어져 있을 거리. 0\~50. 기본 3 |
+| `sets.<세트>.floor` | 그 세트 베이스 바닥면에서 잰 바닥 높이. 위가 +. 베이스는 테이블에 두고 두께 5 mm 매트를 그리퍼 아래에만 깔았으면 5, 베이스를 10 mm 받침 위에 세웠으면 −10. −200\~200. 기본 0 |
+
+### 바닥 확인
+
+1. `./omx start left`로 켜고 리더로 그리퍼 끝을 천천히 바닥 쪽으로 내린다. 팔로워가 더 내려가지 않는 곳에서 가장 낮은 부분과 바닥 사이에 틈이 약 3 mm 있는지 본다.
+2. 그 자세에서 `./omx status`를 실행한다. `바닥까지`가 3 mm 가까이 나와야 한다. 이 값은 팔로워의 관절 값으로 구한 높이다.
+3. 팔로워가 바닥에 닿으면 그 세트의 `floor`를 닿은 만큼 올리고(+), 틈이 넓으면 그만큼 내린다. `./omx stop` 뒤 다시 켜면 반영된다.
+4. 바닥 위에서 리더를 바닥 아래로 누른 채 앞뒤·좌우로 움직여, 팔로워가 바닥을 누르지 않고 옆으로 따라오는지 본다.
+
+켜져 있는 동안의 상태는 `/floor_guard/state`에 0.5초마다 나오는 JSON이다.
+
+```json
+{"sets": {"left": {"floor_mm": 0.0, "margin_mm": 3.0, "measured_mm": 3.4, "lifted": 152, "last_lift_mm": 4.1, "last_lift_time": 1796371733.61}}}
+```
+
+`measured_mm`은 관절 상태로 구한 지금 가장 낮은 점의 바닥 위 높이(mm, 관절 상태가 없으면 `null`), `lifted`는 켠 뒤 올려 보낸 명령 수, `last_lift_mm`은 마지막으로 올린 높이, `last_lift_time`은 그 ROS 시각(초)이다. 올려 보내는 동안 로그는 세트마다 1초에 한 줄이다.
+
 ## 녹화, 학습, 추론
 
 공식 [Imitation Learning](https://docs.robotis.com/docs/systems/omx/imitation_learning/setup) 문서의 순서를 그대로 따르고, 아래 부분만 바꿔서 한다.
@@ -214,7 +259,7 @@ poses:
 |---|---|
 | `./omx setup` | 소프트웨어를 받고 컨테이너를 시작한다 |
 | `./omx ports` | 보드와 카메라를 찾아 `configs/sets.yaml`에 적는다 |
-| `./omx start [세트...]` | Zenoh, 카메라, 팔, 모터 상태 기록을 켜고 웹 화면을 연다. `--no-leader`는 리더 없이 팔로워만 켜고, `--guard`는 두 세트일 때 충돌 방지를 켜고(기본은 꺼짐), `--no-ui`는 웹 화면을 생략하고, `--no-monitor`는 모터 상태 기록을 켜지 않는다 |
+| `./omx start [세트...]` | Zenoh, 카메라, 팔, 모터 상태 기록을 켜고 웹 화면을 연다. `--no-leader`는 리더 없이 팔로워만 켜고, `--guard`는 두 세트일 때 충돌 방지를 켜고(기본은 꺼짐), `--no-floor`는 바닥 충돌 방지를 끄고(기본은 켜짐), `--no-ui`는 웹 화면을 생략하고, `--no-monitor`는 모터 상태 기록을 켜지 않는다 |
 | `./omx stop` | 전부 끈다 |
 | `./omx status` | 지금 무엇이 켜져 있는지 보여 준다 |
 | `./omx ui` | 웹 화면만 다시 연다 |
@@ -236,8 +281,10 @@ poses:
 | 팔로워 관절 상태 | `/left/joint_states` |
 | 팔로워 궤적 액션 | `/left/arm_controller/follow_joint_trajectory` |
 | 리더 관절 상태 | `/left/leader/joint_states` |
-| 리더가 팔로워에 보내는 궤적 | `/left/leader/joint_trajectory` |
-| 충돌 방지를 거친 궤적(충돌 방지가 켜졌을 때 팔로워 입력) | `/left/arm_controller/joint_trajectory` |
+| 리더가 팔로워에 보내는 궤적 (바닥 충돌 방지의 입력) | `/left/leader/joint_trajectory` |
+| 바닥 충돌 방지를 거친 궤적(충돌 방지가 켜졌을 때 충돌 방지의 입력) | `/left/floor_guard/joint_trajectory` |
+| 팔로워 입력 (충돌 방지가 켜졌으면 충돌 방지가, 아니면 바닥 충돌 방지가 보냄. 둘 다 끄면 팔로워가 리더 궤적을 바로 받는다) | `/left/arm_controller/joint_trajectory` |
+| 바닥 충돌 방지 상태 (JSON, 모든 세트) | `/floor_guard/state` |
 | 카메라 영상 | `/top/image_raw/compressed`, `/side/image_raw/compressed` |
 | 팔로워 TF 프레임 접두어 | `left_` |
 | 리더 TF 프레임 접두어 | `left_leader_` |
@@ -269,6 +316,8 @@ poses:
 | `use_mock_hardware` | `false` | `true`면 팔 없이 가상 하드웨어로 켠다 |
 | `guard` | `true` | 충돌 방지. 두 세트 이상을 켜면 돌고, `guard_file`이 없거나 맞지 않으면 장치를 찾기 전에 시작하지 않는다. `false`는 끈다. `./omx start`는 두 세트일 때 이 값을 늘 넘기며, 기본은 `false`, `--guard`면 `true`다. `auto`(파일이 있을 때만 켬)는 `use_mock_hardware:=true`일 때만 받는다 |
 | `guard_file` | `configs/guard.yaml` | 충돌 방지 설정 |
+| `floor_guard` | `true` | 바닥 충돌 방지. `false`는 끈다(`./omx start --no-floor`) |
+| `floor_file` | `configs/floor.yaml` | 바닥 충돌 방지 설정. 없으면 기본값(바닥 0, 3 mm) |
 | `mock_initial` | 없음 | 시험용. 가상 하드웨어의 관절이 시작하는 값. `left/follower/joint1=1.75,right/leader/joint1=-1.75`처럼 쓴다. `use_mock_hardware:=true`일 때만 받는다. `./omx start`는 가상 하드웨어에서 환경 변수 `OMX_MOCK_INITIAL`을 이 인자로 넘긴다. 정하지 않으면 가상 팔로워의 `gripper_joint_1`은 0.3에서 시작한다(시작 자세 목표가 모두 0이라 0에서 시작하면 시작 자세가 끝나지 않을 수 있다) |
 
 `open_manipulator_bringup`의 `omx_ai.launch.py`와 동시에 실행하지 않는다. 같은 포트를 두 프로그램이 열게 된다.

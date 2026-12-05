@@ -1,7 +1,8 @@
 """Collision guard node: one node in front of every follower.
 
 Commands for follower <set> arrive on /<set>/leader/joint_trajectory (the
-leader, Cyclo Intelligence inference, or any other program) and are passed to
+leader, Cyclo Intelligence inference, or any other program), or on the topic
+--input names (the floor guard output when that runs), and are passed to
 /<set>/arm_controller/joint_trajectory only when the followers stay apart.
 
 ~/state (std_msgs/String) is JSON: gap_m, and per follower mode, has_state,
@@ -39,8 +40,11 @@ WAIT_WARNING = 10.0
 BYPASS_WARNING = 60.0
 
 
-def command_topic(name):
-    return f'/{name}/leader/joint_trajectory'
+DEFAULT_INPUT = '/{set}/leader/joint_trajectory'
+
+
+def command_topic(name, template=DEFAULT_INPUT):
+    return template.format(set=name)
 
 
 def controller_topic(name):
@@ -53,7 +57,7 @@ def seconds(duration):
 
 class CollisionGuard(Node):
 
-    def __init__(self, layout, rejoin_max_diff, state_timeout):
+    def __init__(self, layout, rejoin_max_diff, state_timeout, input_template=DEFAULT_INPUT):
         super().__init__('collision_guard')
         self.arbiter = Arbiter(layout, rejoin_max_diff, state_timeout)
         self.names = list(layout.arms)
@@ -68,7 +72,7 @@ class CollisionGuard(Node):
                 JointState, f'/{name}/joint_states',
                 lambda msg, n=name: self.on_states(n, msg), 10)
             self.create_subscription(
-                JointTrajectory, command_topic(name),
+                JointTrajectory, command_topic(name, input_template),
                 lambda msg, n=name: self.on_command(n, msg), 10)
             self.out[name] = self.create_publisher(JointTrajectory, controller_topic(name), 10)
             self.cancel[name] = self.create_client(
@@ -166,6 +170,8 @@ def main():
     parser.add_argument('--sets', required=True, help='comma separated set names')
     parser.add_argument('--rejoin-max-diff', type=float, default=0.5)
     parser.add_argument('--state-timeout', type=float, default=0.5)
+    parser.add_argument('--input', default=DEFAULT_INPUT,
+                        help='command topic; {set} is replaced by the set name')
     args = parser.parse_args(rclpy.utilities.remove_ros_args(sys.argv)[1:])
     try:
         layout = load(args.guard_file, [n for n in args.sets.split(',') if n])
@@ -174,7 +180,7 @@ def main():
         sys.exit(2)
 
     rclpy.init()
-    node = CollisionGuard(layout, args.rejoin_max_diff, args.state_timeout)
+    node = CollisionGuard(layout, args.rejoin_max_diff, args.state_timeout, args.input)
     try:
         rclpy.spin(node)
     except (KeyboardInterrupt, ExternalShutdownException):

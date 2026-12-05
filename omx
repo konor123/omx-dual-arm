@@ -38,6 +38,7 @@ usage() {
 
 start 옵션: --no-leader (리더 없이 팔로워만. 학습한 모델로 움직일 때)
            --guard     (두 세트일 때 충돌 방지를 켠다. configs/guard.yaml 필요. 기본은 꺼짐이고 ./omx pose 는 켰을 때만 된다)
+           --no-floor  (바닥 충돌 방지를 끈다. 기본은 켜짐: 팔로워 명령을 바닥에서 3 mm 위로 제한)
             --no-ui (웹 화면 생략)  -y (확인 질문 생략)
             --no-monitor (모터 상태 기록을 켜지 않는다. 기록이 제어 주기에 주는 영향을 잴 때만)
 pose 옵션:  -y (확인 질문 생략)  --poses-file <컨테이너 안 경로> (시험용)
@@ -73,7 +74,7 @@ need_robot() {
     fi
 }
 
-SYNCED="launch scripts configs omx_collision_guard"
+SYNCED="launch scripts configs omx_collision_guard omx_floor_guard"
 
 # Replace each folder whole, so a file deleted here (such as configs/guard.yaml) is gone there too.
 sync_to() {   # container
@@ -213,8 +214,8 @@ show_new_lines() {   # print the lines of the launch log that matter, once each
     [ "$total" -gt "$SHOWN" ] || return 0
     rexec sed -n "$((SHOWN + 1)),${total}p" "$LAUNCH_LOG" \
         | sed -E 's/\x1b\[[0-9;]*m//g' \
-        | grep -a -E 'launch\.user\]: \[|connect_guard\]: |collision_guard\]: |start_pose_check\]: |joint_check\]: |stop_followers\]: |Error opening serial port|no status packet|Traceback|Caught exception' \
-        | sed -E 's/^.*launch\.user\]: //; s/^.*(connect_guard|collision_guard|start_pose_check|joint_check|stop_followers)\]: /    /'
+        | grep -a -E 'launch\.user\]: \[|connect_guard\]: |collision_guard\]: |floor_guard\]: |start_pose_check\]: |joint_check\]: |stop_followers\]: |Error opening serial port|no status packet|Traceback|Caught exception' \
+        | sed -E 's/^.*launch\.user\]: //; s/^.*(connect_guard|collision_guard|floor_guard|start_pose_check|joint_check|stop_followers)\]: /    /'
     SHOWN="$total"
 }
 
@@ -286,7 +287,7 @@ abort_start() {   # message, exit code. Leaves a lifted follower powered.
     exit "$2"
 }
 
-START_FAILED='Error opening serial port|no status packet|controllers failed|did not finish|start pose refused|start pose not run|start check did not pass|joint1 check failed|STOP: |Collision guard exited|Caught exception in launch'
+START_FAILED='Error opening serial port|no status packet|controllers failed|did not finish|start pose refused|start pose not run|start check did not pass|joint1 check failed|STOP: |Collision guard exited|Floor guard exited|Caught exception in launch'
 
 start_failed() {   # ends ./omx start when the launch log shows a failure
     if log_has "$START_FAILED"; then
@@ -296,7 +297,7 @@ start_failed() {   # ends ./omx start when the launch log shows a failure
 }
 
 cmd_start() {
-    local ui=1 leader=1 monitor=1 guard=0 sets=() arg
+    local ui=1 leader=1 monitor=1 guard=0 floor=1 sets=() arg
     for arg in "$@"; do
         case "$arg" in
             --no-ui) ui=0 ;;
@@ -304,6 +305,7 @@ cmd_start() {
             --no-leader) leader=0 ;;
             --guard) guard=1 ;;
             --no-guard) guard=0 ;;   # the default; still taken
+            --no-floor) floor=0 ;;
             -y) ASSUME_YES=1 ;;
             -*) die "모르는 옵션: $arg" ;;
             *) sets+=("$arg") ;;
@@ -328,6 +330,17 @@ cmd_start() {
         config guard-check $names || die "configs/guard.yaml 을 고친 뒤 다시 시작하세요 (README의 '충돌 방지')."
         say "충돌 방지: 켜짐 (configs/guard.yaml)"
     fi
+    if [ "$floor" = 1 ]; then
+        local limits
+        limits="$(rexec env PYTHONPATH="$IN/omx_collision_guard:$IN/omx_floor_guard" python3 -m omx_floor_guard.config \
+            --floor-file "$IN/configs/floor.yaml" --sets "$(echo "$names" | paste -sd, -)")" \
+            || die "configs/floor.yaml 을 고친 뒤 다시 시작하세요 (README의 '바닥 충돌 방지')."
+        say "바닥 충돌 방지: 켜짐"
+        echo "$limits" | sed 's/^/  /'
+    else
+        warn "바닥 충돌 방지: 꺼짐 (--no-floor). 그리퍼가 바닥을 눌러도 아무것도 막지 않습니다."
+        confirm "그리퍼를 바닥에 대고 팔을 움직이면 손목이 다칠 수 있습니다."
+    fi
 
     local dual=0
     if is_dual "$names" && [ "$leader" = 0 ]; then
@@ -346,6 +359,7 @@ cmd_start() {
     local launch_args="sets:=$selected"
     [ "$count_sets" -gt 1 ] && launch_args="$launch_args guard:=$([ "$guard" = 1 ] && echo true || echo false)"
     [ "$leader" = 1 ] || launch_args="$launch_args leader:=false"
+    [ "$floor" = 1 ] || launch_args="$launch_args floor_guard:=false"
     if [ "$MOCK" = 1 ]; then
         launch_args="$launch_args use_mock_hardware:=true"
         # The mock leader cannot be moved by hand, so a mock run may widen the connect check.
@@ -376,7 +390,7 @@ cmd_start() {
 
     say "팔"
     rexec rm -f "$LAUNCH_LOG"
-    rexec sh -c "printf 'MOCK=%s\nLEADER=%s\nGUARD=%s\nSETS=%s\n' '$MOCK' '$leader' '$guard' '$selected' > $RUN/start.env"
+    rexec sh -c "printf 'MOCK=%s\nLEADER=%s\nGUARD=%s\nFLOOR=%s\nSETS=%s\n' '$MOCK' '$leader' '$guard' '$floor' '$selected' > $RUN/start.env"
     detached "$ROBOT" "$RUN/launch.pid" "$LAUNCH_LOG" \
         ros2 launch "$IN/launch/omx_dual_ai.launch.py" $launch_args
     trap 'say ""; abort_start "중단합니다." 130' INT
@@ -688,7 +702,7 @@ stop_pid() {   # container, pid file
 }
 
 # Robot processes still running in the robot container: "<count> <name>" per name.
-ROBOT_PROCS='ros2_control_node|connect_guard\.py|omx_collision_guard\.[a-z_]+|dxl_monitor\.py|dual_relay\.py|scripts/pose\.py|usb_cam_node_exe'
+ROBOT_PROCS='ros2_control_node|connect_guard\.py|omx_collision_guard\.[a-z_]+|omx_floor_guard\.[a-z_]+|dxl_monitor\.py|dual_relay\.py|scripts/pose\.py|usb_cam_node_exe'
 robot_left() {
     docker exec "$ROBOT" ps -eo args --no-headers 2>/dev/null \
         | grep -o -E "$ROBOT_PROCS" | sort | uniq -c | sed -E 's/^ *//'
@@ -762,6 +776,16 @@ cmd_status() {
                 | sed -E 's/\x1b\[[0-9;]*m//g; s/^.*collision_guard\]: /  마지막 기록: /'
         else
             say "충돌 방지: 꺼짐"
+        fi
+        if rexec pgrep -f omx_floor_guard.node >/dev/null 2>&1; then
+            say "바닥 충돌 방지: 켜짐"
+            docker exec "$ROBOT" bash -ic \
+                "PYTHONPATH=$IN/omx_collision_guard:$IN/omx_floor_guard:\$PYTHONPATH python3 -m omx_floor_guard.status" 2>&1 \
+                | grep -v -E 'cannot set terminal process group|no job control' | sed 's/^/  /'
+            rexec sh -c "grep -a 'floor_guard\]: ' $LAUNCH_LOG 2>/dev/null | tail -1" \
+                | sed -E 's/\x1b\[[0-9;]*m//g; s/^.*floor_guard\]: /  마지막 기록: /'
+        else
+            say "바닥 충돌 방지: 꺼짐"
         fi
         say "보드: $(rexec sh -c 'ls /dev/serial/by-id/ 2>/dev/null | grep -c OpenRB-150')개"
     fi

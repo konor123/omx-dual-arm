@@ -36,6 +36,15 @@ Mock followers start with gripper_joint_1 at MOCK_FOLLOWER_GRIPPER unless
 mock_initial sets it, away from the start pose targets (all 0) for the reason
 above.
 
+The floor guard (omx_floor_guard) keeps every follower command above the
+floor, for one set or several: a commanded pose whose lowest point is below
+floor + margin (3 mm unless configs/floor.yaml says otherwise) is lifted
+straight up, so a gripper on the table slides along it instead of pressing
+into it. It reads /<set>/leader/joint_trajectory and passes on to the
+collision guard (/<set>/floor_guard/joint_trajectory) when that runs, else to
+the follower's arm_controller. floor_guard:=false turns it off (./omx start
+--no-floor).
+
 With exactly the sets left and right, the joint name relay (scripts/dual_relay.py)
 publishes both followers' joint states under per-arm names for the omx_dual
 robot type and, with the leaders, their commands as the recorded action. With
@@ -72,6 +81,9 @@ DUAL_RELAY = os.path.join(REPO_ROOT, 'scripts', 'dual_relay.py')
 DUAL_SETS = ('left', 'right')
 GUARD_PACKAGE = os.path.join(REPO_ROOT, 'omx_collision_guard')
 DEFAULT_GUARD_FILE = os.path.join(REPO_ROOT, 'configs', 'guard.yaml')
+FLOOR_PACKAGE = os.path.join(REPO_ROOT, 'omx_floor_guard')
+DEFAULT_FLOOR_FILE = os.path.join(REPO_ROOT, 'configs', 'floor.yaml')
+FLOOR_OUTPUT = '/{set}/floor_guard/joint_trajectory'
 BASE_JOINT = 'joint1'
 ARM_JOINTS = ['joint1', 'joint2', 'joint3', 'joint4', 'joint5']
 ALL_JOINTS = ARM_JOINTS + ['gripper_joint_1']
@@ -351,9 +363,9 @@ def one_set(name, ports, use_mock, options, sequence):
 
     follower_urdf = robot_description(
         'omx_f', ports['follower_port'], use_mock, options['mock_initial'].get((name, 'follower')))
-    # With the guard, arm_controller keeps its own input topic and the guard
-    # publishes the checked commands there.
-    follower_remap = [] if guard else [(
+    # With either guard, arm_controller keeps its own input topic and the last
+    # guard publishes the checked commands there.
+    follower_remap = [] if guard or options['floor'] else [(
         f'/{name}/arm_controller/joint_trajectory',
         f'/{name}/leader/joint_trajectory',
     )]
@@ -606,6 +618,13 @@ def launch_setup(context):
             'guard:=auto is taken only with mock hardware. With the arms give guard:=true, '
             'or guard:=false to run without the collision guard (./omx start without --guard).')
     options['guard'] = use_guard(mode, options['guard_file'], list(sets))
+    floor_mode = LaunchConfiguration('floor_guard').perform(context).lower()
+    if floor_mode not in ('true', 'false'):
+        raise RuntimeError(f'floor_guard:={floor_mode} must be true or false.')
+    options['floor'] = floor_mode == 'true'
+    options['floor_file'] = LaunchConfiguration('floor_file').perform(context)
+    if options['floor']:
+        check_floor_file(options['floor_file'], list(sets))
     initial = LaunchConfiguration('mock_initial').perform(context).strip()
     if initial and not use_mock:
         raise RuntimeError('mock_initial is taken only with mock hardware.')
@@ -630,21 +649,13 @@ def launch_setup(context):
                 '--guard-file', options['guard_file'],
                 '--sets', ','.join(sets),
                 '--rejoin-max-diff', str(options['connect_max_diff']),
+                *(['--input', FLOOR_OUTPUT] if options['floor'] else []),
                 '--ros-args', '-r', '__node:=collision_guard',
             ],
             additional_env=guard_env(),
             output='screen',
         )
-        halt = ExecuteProcess(
-            name='stop_followers',
-            cmd=[
-                'python3', '-m', 'omx_collision_guard.halt',
-                '--sets', ','.join(sets),
-                '--ros-args', '-r', '__node:=stop_followers',
-            ],
-            additional_env=guard_env(),
-            output='screen',
-        )
+        halt = stop_followers('stop_followers', sets)
 
         def after_guard(event, context):
             if state['shutting_down']:
@@ -671,6 +682,7 @@ def launch_setup(context):
     elif len(sets) > 1:
         actions.append(LogInfo(msg='[guard] collision guard off (mock hardware).' if use_mock else
                                '[guard] collision guard OFF. Nothing keeps the arms apart.'))
+    actions += floor_guard(sets, options, state)
 
     if sorted(sets) == sorted(DUAL_SETS):
         actions.append(ExecuteProcess(
@@ -694,7 +706,76 @@ def launch_setup(context):
 
 def guard_env():
     return {'PYTHONPATH': os.pathsep.join(
-        p for p in (GUARD_PACKAGE, os.environ.get('PYTHONPATH', '')) if p)}
+        p for p in (GUARD_PACKAGE, FLOOR_PACKAGE, os.environ.get('PYTHONPATH', '')) if p)}
+
+
+def stop_followers(name, sets):
+    """Process that holds every follower where it stands (omx_collision_guard.halt)."""
+    return ExecuteProcess(
+        name=name,
+        cmd=[
+            'python3', '-m', 'omx_collision_guard.halt',
+            '--sets', ','.join(sets),
+            '--ros-args', '-r', '__node:=stop_followers',
+        ],
+        additional_env=guard_env(),
+        output='screen',
+    )
+
+
+def check_floor_file(floor_file, names):
+    """Raise when configs/floor.yaml (optional) does not fit the sets."""
+    for path in (GUARD_PACKAGE, FLOOR_PACKAGE):
+        if path not in sys.path:
+            sys.path.insert(0, path)
+    from omx_floor_guard.config import load
+    try:
+        load(floor_file, names)
+    except ValueError as error:
+        raise RuntimeError(str(error)) from None
+
+
+def floor_guard(sets, options, state):
+    """The floor guard and what happens when it exits while the arms run."""
+    if not options['floor']:
+        return [LogInfo(msg='[floor] floor guard OFF. Commands may press the grippers into the floor.')]
+    output = FLOOR_OUTPUT if options['guard'] else '/{set}/arm_controller/joint_trajectory'
+    node = ExecuteProcess(
+        name='floor_guard',
+        cmd=[
+            'python3', '-m', 'omx_floor_guard.node',
+            '--floor-file', options['floor_file'],
+            '--sets', ','.join(sets),
+            '--output', output,
+            '--ros-args', '-r', '__node:=floor_guard',
+        ],
+        additional_env=guard_env(),
+        output='screen',
+    )
+    halt = stop_followers('stop_followers_floor', sets)
+
+    def after_floor(event, context):
+        if state['shutting_down']:
+            return []
+        return [
+            LogInfo(msg=(
+                '[floor] Floor guard exited. Followers no longer take commands. '
+                'Stopping the followers.')),
+            halt,
+        ]
+
+    def after_halt(event, context):
+        if event.returncode == 0:
+            return [LogInfo(msg='[floor] stop confirmed. The followers hold their pose.')]
+        return [LogInfo(msg=(
+            '[floor] stop not confirmed. Support the followers by hand and run ./omx stop.'))]
+
+    return [
+        LogInfo(msg=f'[floor] floor guard on for {", ".join(sets)}.'),
+        node,
+        RegisterEventHandler(OnProcessExit(target_action=node, on_exit=after_floor)),
+        RegisterEventHandler(OnProcessExit(target_action=halt, on_exit=after_halt)),
+    ]
 
 
 def use_guard(mode, guard_file, names):
@@ -772,6 +853,18 @@ def generate_launch_description():
             'guard_file',
             default_value=DEFAULT_GUARD_FILE,
             description='YAML file with where each follower stands and what it holds.',
+        ),
+        DeclareLaunchArgument(
+            'floor_guard',
+            default_value='true',
+            description=(
+                'Keep every follower command above the floor (omx_floor_guard). '
+                'false lets commands press the grippers into the floor.'),
+        ),
+        DeclareLaunchArgument(
+            'floor_file',
+            default_value=DEFAULT_FLOOR_FILE,
+            description='Optional YAML file with the floor margin and per-set floor height (mm).',
         ),
         DeclareLaunchArgument(
             'mock_initial',

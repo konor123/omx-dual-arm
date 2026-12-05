@@ -1,0 +1,8 @@
+# Copy to configs/floor.yaml only when the defaults do not fit (README "바닥 충돌 방지").
+# Lengths are millimetres.
+margin: 3            # the lowest point of a follower stays this far above the floor
+sets:
+  left:
+    floor: 0         # floor height from the bottom of the base, up is +
+  right:
+    floor: 0
