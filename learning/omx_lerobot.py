@@ -21,7 +21,10 @@ from dual_arm import ARMS, CAMERAS, DUAL_JOINTS, JOINTS, order_arm_values  # noq
 
 STATE_KEY = 'observation.state'
 ACTION_KEY = 'action'
-IMAGE_KEYS: dict[str, str] = {cam: f'observation.images.{cam}' for cam in CAMERAS}
+# Cyclo 변환기(to_lerobot_v30)가 쓰는 카메라 키. 예전 형식(observation.images.<카메라>)도 받는다.
+IMAGE_KEYS: dict[str, str] = {cam: f'observation.images.rgb.{cam}' for cam in CAMERAS}
+LEGACY_IMAGE_KEYS: dict[str, str] = {cam: f'observation.images.{cam}' for cam in CAMERAS}
+ROBOT_IMAGE_KEYS: frozenset[str] = frozenset(IMAGE_KEYS.values()) | frozenset(LEGACY_IMAGE_KEYS.values())
 DOF = len(DUAL_JOINTS)  # 12
 
 # 과제 지시문. VLA는 이 문장을 언어 입력으로 받는다. 녹화(Cyclo Task Instruction)와 같게 쓴다.
@@ -122,5 +125,11 @@ def train_command(
 
 
 def image_keys_for(features: Mapping[str, object]) -> list[str]:
-    """데이터셋 특징 중 카메라 키. top, side 순서."""
-    return [IMAGE_KEYS[c] for c in CAMERAS if IMAGE_KEYS[c] in features]
+    """데이터셋 특징 중 카메라 키. top, side 순서. Cyclo 형식(rgb.)을 먼저 찾는다."""
+    out = []
+    for c in CAMERAS:
+        for key in (IMAGE_KEYS[c], LEGACY_IMAGE_KEYS[c]):
+            if key in features:
+                out.append(key)
+                break
+    return out

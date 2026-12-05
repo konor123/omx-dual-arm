@@ -25,10 +25,9 @@ import shutil
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from omx_lerobot import CAMERAS, DOF, IMAGE_KEYS, STATE_KEY  # noqa: E402
+from omx_lerobot import CAMERAS, DOF, ROBOT_IMAGE_KEYS, STATE_KEY  # noqa: E402
 
 IMAGE_PREFIX = 'observation.images.'
-ROBOT_IMAGE_KEYS = set(IMAGE_KEYS.values())
 
 
 def rename_plan(pre: dict) -> dict[str, str]:

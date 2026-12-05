@@ -81,6 +81,34 @@ class TrainCommand(unittest.TestCase):
         self.assertIn('act', PRESETS)
 
 
+class CycloCameraKeys(unittest.TestCase):
+    """Cyclo 변환기는 observation.images.rgb.<카메라>로 쓴다(2026-12-05 실제 녹화 변환 결과)."""
+
+    def test_cyclo_keys_found_in_top_side_order(self):
+        from omx_lerobot import image_keys_for
+        feats = {'observation.images.rgb.side': {}, 'observation.images.rgb.top': {}, 'observation.state': {}}
+        self.assertEqual(image_keys_for(feats), ['observation.images.rgb.top', 'observation.images.rgb.side'])
+        self.assertEqual(image_keys_for({'observation.images.top': {}}), ['observation.images.top'])
+
+    def test_smolvla_rename_by_camera_name(self):
+        import train
+        self.assertEqual(train.smolvla_rename(['observation.images.rgb.top', 'observation.images.rgb.side']),
+                         {'observation.images.rgb.top': 'observation.images.camera1',
+                          'observation.images.rgb.side': 'observation.images.camera2'})
+        self.assertEqual(train.smolvla_rename(['observation.images.rgb.side']),
+                         {'observation.images.rgb.side': 'observation.images.camera2'})
+
+    def test_export_restores_cyclo_keys(self):
+        pre = {'steps': [{'registry_name': 'rename_observations_processor', 'config': {'rename_map': {
+            'observation.images.rgb.top': 'observation.images.camera1',
+            'observation.images.rgb.side': 'observation.images.camera2'}}}]}
+        plan = export_cyclo.rename_plan(pre)
+        feats = export_cyclo.convert_features(
+            {'observation.images.camera1': {}, 'observation.images.camera2': {}, 'observation.images.camera3': {}}, plan)
+        self.assertEqual(sorted(feats), ['observation.images.rgb.side', 'observation.images.rgb.top'])
+        export_cyclo.check_exported({'input_features': feats, 'output_features': {'action': {'shape': [DOF]}}})
+
+
 class ExportCyclo(unittest.TestCase):
     PRE = {'steps': [
         {'registry_name': 'rename_observations_processor',

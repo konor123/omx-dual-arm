@@ -23,7 +23,7 @@ import time
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from omx_lerobot import ACTION_KEY, DUAL_JOINTS, STATE_KEY, IMAGE_KEYS  # noqa: E402
+from omx_lerobot import ACTION_KEY, DUAL_JOINTS, ROBOT_IMAGE_KEYS, STATE_KEY  # noqa: E402
 
 
 def held_out_episodes(model_dir: str, total: int) -> list[int]:
@@ -89,7 +89,7 @@ def main(argv=None) -> int:
             if a.seed is not None:
                 torch.manual_seed(a.seed + ep)
         obs = {STATE_KEY: item[STATE_KEY], 'task': item['task']}
-        for key in IMAGE_KEYS.values():
+        for key in ROBOT_IMAGE_KEYS:
             if key in item:
                 obs[key] = item[key]
         t0 = time.perf_counter()

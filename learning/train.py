@@ -23,8 +23,12 @@ from omx_lerobot import ACTION_KEY, PRESETS, STATE_KEY, check_feature_names, ima
 
 # SmolVLA 사전학습 모델의 카메라 이름(camera1~3)에 우리 카메라를 맞춘다. camera3은 비워 두고 빈 카메라도 넣지 않는다:
 # Cyclo는 모델의 카메라 키가 모두 로봇 카메라와 맞아야 하므로, 학습 뒤 export_cyclo.py가 이름만 top/side로 되돌린다.
-SMOLVLA_RENAME = {'observation.images.top': 'observation.images.camera1',
-                  'observation.images.side': 'observation.images.camera2'}
+SMOLVLA_CAMERA = {'top': 'observation.images.camera1', 'side': 'observation.images.camera2'}
+
+
+def smolvla_rename(cams: list[str]) -> dict[str, str]:
+    """데이터셋 카메라 키 -> SmolVLA 사전학습 카메라 키. top은 camera1, side는 camera2."""
+    return {key: SMOLVLA_CAMERA[key.rsplit('.', 1)[-1]] for key in cams}
 
 
 def check_dataset(root: str) -> dict:
@@ -45,7 +49,7 @@ def check_dataset(root: str) -> dict:
             raise SystemExit(str(exc)) from exc
     cams = image_keys_for(feats)
     if not cams:
-        raise SystemExit('데이터셋에 observation.images.top / side 카메라가 없습니다.')
+        raise SystemExit('데이터셋에 top / side 카메라(observation.images.rgb.top 등)가 없습니다.')
     print(f'데이터셋: 에피소드 {info["total_episodes"]}개, {info["total_frames"]}프레임, {info["fps"]} fps, '
           f'카메라 {", ".join(c.rsplit(".", 1)[-1] for c in cams)}')
     return info
@@ -78,7 +82,7 @@ def main(argv=None) -> int:
         extra = [f'--dataset.episodes={list(range(total - a.val_episodes))}'.replace(' ', '')] + extra
     if a.policy == 'smolvla':
         cams = image_keys_for(info['features'])
-        rename = {k: v for k, v in SMOLVLA_RENAME.items() if k in cams}
+        rename = smolvla_rename(cams)
         extra = [f'--rename_map={json.dumps(rename)}', '--policy.empty_cameras=0'] + extra
     cmd = train_command(a.policy, os.path.abspath(a.dataset), os.path.abspath(a.output),
                         steps=a.steps, batch_size=a.batch_size, extra=extra, wandb=a.wandb)
