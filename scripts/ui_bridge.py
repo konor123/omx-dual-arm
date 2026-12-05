@@ -47,6 +47,7 @@ class View:
         self.joints = {}       # (set, arm) -> {'names', 'position', 'at'}
         self.strings = {}      # key -> {'data', 'at'}
         self.events = []       # {'topic', 'data', 'at', 'wall'}
+        self.counts = {}       # 'guard_event:hold' -> events since start, for per-episode counts
         self.frames = {}       # camera -> {'jpeg', 'at', 'count', 'format'}
 
     def joint_state(self, key, msg):
@@ -60,7 +61,13 @@ class View:
             self.strings[key] = {'data': data, 'at': time.monotonic()}
 
     def event(self, key, data):
+        try:
+            kind = json.loads(data).get('kind') or 'other'
+        except (ValueError, AttributeError):
+            kind = 'other'
         with self.lock:
+            name = f'{key}:{kind}'
+            self.counts[name] = self.counts.get(name, 0) + 1
             self.events.append({'topic': key, 'data': data, 'at': time.monotonic(), 'wall': time.time()})
             del self.events[:-EVENT_KEEP]
 
@@ -88,8 +95,10 @@ class View:
             cameras = {name: {'age': round(now - f['at'], 3), 'count': f['count'], 'bytes': len(f['jpeg'])}
                        for name, f in self.frames.items()}
             events = [{'topic': e['topic'], 'data': e['data'], 'wall': e['wall']} for e in self.events]
+            counts = dict(self.counts)
         return {'uptime': round(now - self.started, 1), 'sets': self.sets, 'arms': arms,
-                'topics': strings, 'cameras': cameras, 'camera_names': self.cameras, 'events': events}
+                'topics': strings, 'cameras': cameras, 'camera_names': self.cameras, 'events': events,
+                'event_counts': counts}
 
     def latest_frame(self, name, after=0, timeout=2.0):
         """The newest frame with a count above `after`, waiting up to `timeout`; None if none came."""

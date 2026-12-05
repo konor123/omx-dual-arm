@@ -243,3 +243,40 @@ dialog h3 { font-size: 16px; }
   box-shadow: 0 4px 16px rgba(0,0,0,.25);
 }
 .toast.bad { background: var(--bad); color: #fff; }
+
+/* ------------------------------------------------ recording, inference */
+.cy-head { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-bottom: 12px; }
+.seg.small { margin: 0; flex: none; }
+.seg.small button { flex: none; padding: 5px 16px; }
+.inline { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-2); }
+.inline select, .inline input, .grid-rec input, .grid-rec select, input.tiny {
+  font: inherit; font-size: 14px; color: var(--text); background: var(--surface);
+  border: 1px solid var(--border); border-radius: 8px; padding: 6px 8px;
+}
+input.tiny { width: 64px; padding: 3px 6px; }
+.cy-off { color: var(--bad); font-size: 13px; }
+.rec-status { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; min-height: 30px; flex-wrap: wrap; }
+.rec-time { font-size: 24px; font-weight: 650; }
+.pill.rec { background: var(--bad); color: #fff; }
+.pill.warn { background: var(--warn-bg); color: var(--warn); }
+.grid-rec { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 4px; }
+.grid-rec label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--text-2); }
+.grid-rec .span2 { grid-column: span 2; }
+@media (max-width: 700px) { .grid-rec { grid-template-columns: 1fr 1fr; } }
+.btn.rec { background: var(--bad); border-color: var(--bad); color: #fff; font-weight: 700; }
+.rec-buttons .btn { padding: 10px 18px; font-size: 15px; }
+kbd { font: 11px var(--mono); padding: 1px 5px; border-radius: 4px; border: 1px solid currentColor; opacity: .7; margin-left: 4px; }
+.rec-session { font-size: 13px; margin-top: 10px; }
+.rec-eps { list-style: none; margin: 8px 0 0; padding: 0; font-size: 13px; max-height: 180px; overflow: auto; }
+.rec-eps li { display: flex; align-items: center; gap: 10px; padding: 4px 0; border-bottom: 1px solid var(--grid); }
+.rec-eps li .n { width: 56px; font-variant-numeric: tabular-nums; }
+.rec-eps li .d { width: 64px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.rec-eps li .ev { flex: 1; }
+.rec-eps li.gone { color: var(--text-2); text-decoration: line-through; }
+.worker-line { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; font-size: 13px; }
+.countdown {
+  position: absolute; inset: 0; display: grid; place-items: center; font-size: 120px; font-weight: 800;
+  color: #fff; text-shadow: 0 2px 12px rgba(0,0,0,.6); pointer-events: none;
+}
+.cam.recording { outline: 4px solid var(--bad); outline-offset: -4px; }
+.conv-line { margin: 0 0 8px; }

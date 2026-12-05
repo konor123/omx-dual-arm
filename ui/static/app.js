@@ -372,6 +372,12 @@ async function stopAll() {
   let html = '';
   if (busy) html += `<p>실행 중인 "${esc(S.job.label)}"에 먼저 Ctrl + C를 보내고, 끝나면 끕니다.</p>`;
   if (st && st.arms_up) html += '<p class="warn">프로그램을 끄면 팔로워에 힘이 풀립니다. 팔로워 그리퍼를 테이블에 내려놓거나 손으로 받치세요.</p>';
+  const rs = recState();
+  if (rs && [1, 2].includes(rs.record_phase)) html += '<p class="warn">녹화 중인 에피소드는 저장되지 않습니다.</p>';
+  const enc = ((S.cy && S.cy.recordings) || []).reduce((a, r) => a + (r.encoding || 0), 0);
+  if (enc) html += `<p class="warn">에피소드 ${enc}개의 영상을 아직 마무리하는 중입니다. 끄면 그 에피소드는 변환에서 빠질 수 있습니다. 잠시 뒤에 끄세요.</p>`;
+  const is = infState();
+  if (is && [1, 2, 4].includes(is.inference_phase)) html += '<p>실행 중인 추론도 끝납니다.</p>';
   html += '<p>정책 명령 관문, 웹 화면, 모터 상태 기록, 카메라, 팔 프로그램, Zenoh 순으로 끕니다.</p>';
   if (!await confirmDialog('모두 끕니다', html, '끄기', true)) return;
   toast('끄는 중입니다.');
@@ -482,6 +488,361 @@ async function refreshLive() {
   }
 }
 
+
+// ------------------------------------------------------------------ recording and inference (Cyclo)
+
+const REC_PHASE = { 0: '준비', 1: '녹화 중', 2: '저장 중', 3: '멈춤' };
+const INF_PHASE = { 0: '대기', 1: '불러오는 중', 2: '추론 중', 3: '멈춤', 4: '시작 자세 맞추는 중' };
+const DISCARD_REASONS = { guard_hold: '충돌 방지가 세움', grasp_miss: '잡기 실패', fold_fail: '접기 실패', other: '기타' };
+const R = { busy: false, countdown: null, prepared: '', robotTypes: null };
+
+function recTask() {
+  return { task_num: $('#rec-num').value.trim(), task_name: $('#rec-name').value.trim(), instruction: $('#rec-instr').value.trim() };
+}
+function recFolder() { const t = recTask(); return `Task_${t.task_num}_${t.task_name}_MCAP`; }
+function recState() { return (S.cy && S.cy.agent && S.cy.agent.recording) || null; }
+function infState() { return (S.cy && S.cy.agent && S.cy.agent.inference) || null; }
+function cycloReady() { return !!(S.cy && S.cy.agent); }
+function recView() { return (S.cy && S.cy.record) || null; }
+
+async function cyclo(body, quiet = false) {
+  try {
+    const out = await postJSON('/api/cyclo', body);
+    if (!out.success && !quiet) toast(out.unknown ? `결과를 모릅니다: ${out.message}` : (out.message || '실패했습니다.'), true);
+    return out;
+  } catch (e) {
+    if (!quiet) toast(e.message, true);
+    return { success: false, message: e.message };
+  }
+}
+
+async function refreshCyclo() {
+  if (!S.status || !S.status.cyclo_container) { S.cy = null; renderCyclo(); return; }
+  const t = recTask();
+  try { S.cy = await getJSON(`/api/cyclo?task_num=${encodeURIComponent(t.task_num)}&task_name=${encodeURIComponent(t.task_name)}`); } catch (e) { S.cy = null; }
+  if (cycloReady() && !R.robotTypes) {
+    const out = await cyclo({ op: 'robot_types' }, true);
+    const types = ((out.results || [])[0] || {}).robot_types || [];
+    if (types.length) R.robotTypes = types;
+  }
+  renderCyclo();
+  if (S.tab === 'learn') renderRaw();
+}
+
+function fillOnce(sel, options, preferred) {
+  const key = JSON.stringify(options);
+  if (sel.dataset.key === key) return;
+  const old = sel.value;
+  sel.dataset.key = key;
+  sel.innerHTML = options.map((o) => `<option value="${esc(o.value)}">${esc(o.label)}</option>`).join('')
+    || '<option value="">없음</option>';
+  if (options.some((o) => o.value === old)) sel.value = old;
+  else if (preferred && options.some((o) => o.value === preferred)) sel.value = preferred;
+}
+
+// The robot types ./omx registered for the sets that are on: omx_<set>, and omx_dual for left and right.
+function robotChoices() {
+  const sets = (((S.status || {}).start_env || {}).SETS || '').split(',').filter(Boolean);
+  const want = sets.map((x) => `omx_${x}`);
+  if (sets.includes('left') && sets.includes('right')) want.unshift('omx_dual');
+  const known = R.robotTypes || [];
+  return { list: want.filter((t) => known.includes(t)), preferred: want[0] };
+}
+
+function renderCyclo() {
+  const card = $('#cy-card');
+  const on = cycloReady();
+  const st = S.status || {};
+  $('#cy-off').textContent = on ? ''
+    : !st.arms_up ? '팔을 켤 때 "Cyclo(녹화·추론) 켜기"를 고르면 여기서 녹화와 추론을 합니다.'
+      : !st.cyclo_bringup ? 'Cyclo가 꺼져 있습니다. 모두 끄기 뒤 "Cyclo(녹화·추론) 켜기"를 고르고 다시 켜세요.'
+        : `Cyclo 중계를 준비하는 중입니다. ${S.cy && S.cy.agent_note ? S.cy.agent_note : ''}`;
+  card.classList.toggle('off', !on);
+  const rc = robotChoices();
+  fillOnce($('#cy-robot'), rc.list.map((t) => ({ value: t, label: t })), rc.preferred);
+  if (S.cy && S.cy.tasks) {
+    const dl = $('#rec-tasks');
+    if (!dl.options.length) dl.innerHTML = Object.values(S.cy.tasks).map((t) => `<option value="${esc(t)}">`).join('');
+    if (!$('#rec-instr').value && $('#cy-robot').value === 'omx_dual') $('#rec-instr').value = S.cy.tasks.T1 || '';
+  }
+  renderRecord();
+  renderInfer();
+}
+
+function renderRecord() {
+  const r = recState();
+  const on = cycloReady();
+  const phase = r ? r.record_phase : null;
+  const recording = phase === 1;
+  const view = recView();
+  const cur = view && view.current;
+  const pill = $('#rec-pill');
+  if (R.countdown) { pill.textContent = '곧 시작'; pill.className = 'pill warn'; }
+  else if (!on || !r) { pill.textContent = 'Cyclo 꺼짐'; pill.className = 'pill done'; }
+  else if (r.age > 2) { pill.textContent = `상태 끊김 ${r.age.toFixed(0)} s`; pill.className = 'pill fail'; }
+  else { pill.textContent = REC_PHASE[phase] || `상태 ${phase}`; pill.className = 'pill ' + (recording ? 'rec' : phase === 2 ? 'warn' : 'run'); }
+  $('#rec-time').textContent = recording ? `${Math.floor(r.proceed_time / 60)}:${String(r.proceed_time % 60).padStart(2, '0')}${
+    cur && cur.max_s ? ` / ${cur.max_s} s` : ''}` : '';
+  const warn = r ? [...(r.recording_warnings || [])] : [];
+  if (r && r.camera_monitor_names) {
+    r.camera_monitor_names.forEach((n, i) => {
+      const since = (r.camera_monitor_seconds_since_last || [])[i];
+      const hz = (r.camera_monitor_rates_hz || [])[i];
+      if (since != null && since > 1) warn.push(`${n} 영상 ${since.toFixed(1)} s 끊김`);
+      else if (recording && hz != null) warn.push(`${n} ${hz.toFixed(0)} Hz`);
+    });
+  }
+  const multi = ((((S.status || {}).start_env) || {}).SETS || '').includes(',');
+  const guardOff = S.status && S.status.arms_up && multi && !S.status.guard;
+  const ti = (r && r.task_info) || {};
+  const other = recording && ti.task_name && (ti.task_name !== recTask().task_name || ti.task_num !== recTask().task_num);
+  $('#rec-note').textContent = [
+    other ? `Cyclo는 지금 과제 ${ti.task_num}_${ti.task_name} 을(를) 녹화하고 있습니다` : '',
+    guardOff ? '충돌 방지 꺼짐: 세움 판정이 없습니다' : '',
+    ...warn,
+  ].filter(Boolean).join(' · ');
+  const leaderMode = S.status && S.status.arms_up && (S.status.start_env || {}).LEADER !== '0';
+  $('#rec-start').disabled = !on || !leaderMode || recording || phase === 2 || R.busy || !!R.countdown;
+  $('#rec-save').disabled = !on || !recording || R.busy;
+  $('#rec-cancel').disabled = !(R.countdown || (on && recording)) || R.busy;
+  $('#rec-start').title = leaderMode ? '' : '녹화는 리더로 조종하도록 켰을 때 합니다.';
+  $$('.cam').forEach((c) => c.classList.toggle('recording', recording));
+  renderSession();
+}
+
+function eventText(ep) {
+  if (ep.events_state === 'unknown') return '<span class="tag warn">사건 모름</span> 화면 중계가 없어 충돌 방지 사건을 세지 못했습니다';
+  const list = Object.entries(ep.events || {}).map(([k, v]) => `${k.replace('guard_event:', '충돌 방지 ').replace('monitor_alarm:', '모터 경보 ')} ${v}`);
+  const head = ep.events_state === 'guard_off' ? '<span class="tag">충돌 방지 꺼짐</span> ' : '';
+  return head + esc(list.join(', ') || (ep.events_state === 'guard_off' ? '판정 없음' : '사건 없음'));
+}
+
+function renderSession() {
+  const view = recView();
+  const eps = (view && view.session && view.session.episodes) || [];
+  const saved = eps.filter((e) => !e.discarded);
+  const discarded = eps.filter((e) => e.discarded);
+  const reasons = {};
+  discarded.forEach((e) => { reasons[e.discarded] = (reasons[e.discarded] || 0) + 1; });
+  const time = saved.reduce((a, e) => a + (e.seconds || 0), 0);
+  const rejectOnly = saved.filter((e) => e.events_state === 'ok' && e.events && e.events['guard_event:reject']
+    && !e.events['guard_event:hold'] && !e.events['guard_event:stop']).length;
+  const unknown = saved.filter((e) => e.events_state !== 'ok').length;
+  const folder = S.cy && (S.cy.recordings || []).find((x) => x.name === recFolder());
+  $('#rec-session').innerHTML = `이번 묶음: 저장 <b>${saved.length}</b> · 버림 <b>${discarded.length}</b>${
+    discarded.length ? ` (${Object.entries(reasons).map(([k, v]) => `${k}:${v}`).join(';')})` : ''} · 시연 시간 ${time.toFixed(0)} s · 거부만 ${rejectOnly}${
+    unknown ? ` · 사건 판정 없음 ${unknown}` : ''}${folder ? ` · 폴더에 ${folder.episodes}개` : ''} <button class="btn small" id="rec-new">새 묶음</button>`;
+  $('#rec-new').onclick = async () => {
+    if (!await confirmDialog('새 묶음', '<p>이 과제의 묶음 집계를 보관하고 새로 셉니다. 녹화한 파일은 그대로입니다.</p>', '새 묶음')) return;
+    await cyclo({ op: 'record', action: 'new_batch', task: recTask() });
+    refreshCyclo();
+  };
+  $('#rec-eps').innerHTML = eps.slice().reverse().map((e) => {
+    const bad = e.events && (e.events['guard_event:hold'] || e.events['guard_event:stop']);
+    const n = e.index == null ? '?' : e.index;
+    return `<li class="${e.discarded ? 'gone' : ''}"><span class="n">#${n}</span><span class="d">${e.seconds != null ? `${e.seconds.toFixed(1)} s` : ''}</span>
+      <span class="ev">${bad && !e.discarded ? '<span class="tag bad">■ 세움·정지 · 버리기</span> ' : ''}${eventText(e)}${e.auto ? ' · 길이 도달' : ''}${e.discarded ? ` · 버림(${esc(e.discarded)})` : ''}</span>
+      ${e.discarded || e.index == null ? '' : `<button class="btn small" data-discard="${e.index}">버리기</button>`}</li>`;
+  }).join('');
+  $$('#rec-eps [data-discard]').forEach((b) => { b.onclick = () => recDiscard(Number(b.dataset.discard)); });
+}
+
+async function ensureRobotType() {
+  const want = $('#cy-robot').value;
+  const cur = (recState() || {}).robot_type || (infState() || {}).robot_type;
+  if (!want) { toast('로봇 종류를 고르세요.', true); return false; }
+  if (want === cur) return true;
+  const out = await cyclo({ op: 'robot_type', robot_type: want });
+  if (out.success) R.prepared = '';
+  return out.success;
+}
+
+function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
+
+async function recStart() {
+  if (R.busy || R.countdown) return;
+  const task = recTask();
+  if (!task.task_num || !task.task_name) { toast('과제 번호와 이름을 적으세요.', true); return; }
+  R.busy = true; renderRecord();
+  try {
+    if (!await ensureRobotType()) return;
+    const key = JSON.stringify([$('#cy-robot').value, task]);
+    const ti = (recState() || {}).task_info || {};
+    if (R.prepared !== key || ti.task_name !== task.task_name || ti.task_num !== task.task_num) {
+      const out = await cyclo({ op: 'record', action: 'prepare', task });
+      if (!out.success) return;
+      R.prepared = key;
+    }
+    const wait = Math.max(0, Number($('#rec-wait').value) || 0);
+    R.busy = false;
+    for (let i = wait; i > 0; i--) {
+      R.countdown = i; showCountdown(i); renderRecord();
+      await sleep(1000);
+      if (R.countdown == null) { showCountdown(null); return; }   // cancelled
+    }
+    R.countdown = null; showCountdown(null);
+    R.busy = true; renderRecord();
+    await cyclo({ op: 'record', action: 'start', task, max_s: Math.max(0, Number($('#rec-len').value) || 0) });
+  } finally {
+    R.busy = false; renderRecord(); refreshCyclo();
+  }
+}
+
+function showCountdown(n) {
+  $$('.cam .countdown').forEach((e) => e.remove());
+  if (n == null) return;
+  $$('.cam').forEach((c) => { const d = document.createElement('div'); d.className = 'countdown'; d.textContent = n; c.appendChild(d); });
+}
+
+async function recSave() {
+  if (R.busy) return;
+  R.busy = true; renderRecord();
+  try {
+    const out = await cyclo({ op: 'record', action: 'save', task: recTask() });
+    const ep = out.episode;
+    if (out.success && ep) {
+      const bad = ep.events && (ep.events['guard_event:hold'] || ep.events['guard_event:stop']);
+      if (ep.index == null) toast(out.message, true);
+      else toast(bad ? `에피소드 ${ep.index} 저장. 충돌 방지가 팔을 세웠습니다. 버리세요.` : `에피소드 ${ep.index} 저장`, !!bad);
+    }
+  } finally {
+    R.busy = false; renderRecord(); refreshCyclo();
+  }
+}
+
+async function recCancel() {
+  if (R.countdown) { R.countdown = null; showCountdown(null); renderRecord(); return; }
+  const r = recState();
+  if (!r || r.record_phase !== 1 || R.busy) return;
+  R.busy = true; renderRecord();
+  try {
+    const out = await cyclo({ op: 'record', action: 'cancel', task: recTask() });
+    if (out.success) toast('이번 녹화를 버렸습니다(저장 안 함).');
+  } finally { R.busy = false; renderRecord(); refreshCyclo(); }
+}
+
+async function recDiscard(index) {
+  const eps = ((recView() || {}).session || {}).episodes || [];
+  const ep = eps.find((e) => e.index === index && !e.discarded);
+  const bad = ep && ep.events && (ep.events['guard_event:hold'] || ep.events['guard_event:stop']);
+  const options = Object.entries(DISCARD_REASONS).map(([k, v]) => `<option value="${k}" ${k === (bad ? 'guard_hold' : 'grasp_miss') ? 'selected' : ''}>${v} (${k})</option>`).join('');
+  if (!await confirmDialog(`에피소드 ${index} 버리기`, `<p>녹화 원본 ${esc(recFolder())}/${index} 를 지웁니다. 되돌릴 수 없습니다.</p>
+    <p><label>사유 <select id="discard-reason">${options}</select></label></p>`, '버리기', true)) return;
+  const reason = ($('#discard-reason') || {}).value || 'other';
+  const out = await cyclo({ op: 'record', action: 'discard', task: recTask(), episode: index, reason });
+  if (out.success) toast(out.message);
+  refreshCyclo();
+}
+
+function modelOptions() {
+  const out = [];
+  for (const m of (S.cy && S.cy.models) || []) {
+    if (m.exported) out.push({ value: m.exported, label: `${m.name} (내보낸 모델)`, policy: m.policy });
+    for (const c of m.checkpoints.slice().reverse()) out.push({ value: c.path, label: `${m.name} / ${c.name}`, policy: m.policy });
+  }
+  return out;
+}
+
+function renderInfer() {
+  const inf = infState();
+  const on = cycloReady();
+  const pill = $('#inf-pill');
+  if (!on || !inf) { pill.textContent = on ? '대기' : 'Cyclo 꺼짐'; pill.className = 'pill done'; }
+  else if (inf.age > 5) { pill.textContent = `상태 끊김 ${inf.age.toFixed(0)} s`; pill.className = 'pill fail'; }
+  else {
+    pill.textContent = `${INF_PHASE[inf.inference_phase] || inf.inference_phase}${inf.publish_to_robot ? ' · 실제 팔' : inf.inference_phase === 2 ? ' · 3D 시뮬' : ''}`;
+    pill.className = 'pill ' + (inf.inference_phase === 2 ? (inf.publish_to_robot ? 'rec' : 'run') : inf.error ? 'fail' : 'done');
+  }
+  $('#inf-note').textContent = inf ? [inf.error ? `오류: ${inf.error}` : '', inf.model_path ? `모델 ${inf.model_path}` : '', inf.runtime_state ? `상태 ${inf.runtime_state}` : ''].filter(Boolean).join(' · ') : '';
+  const w = S.cy && S.cy.worker;
+  const wstate = !w ? '모름' : w.error ? w.error : `${w.container_state === 'running' ? '실행 중' : w.container_state === 'not_created' ? '꺼짐' : w.container_state}${w.image_pulled === false ? ' · 이미지 없음' : ''}`;
+  $('#worker-state').textContent = wstate;
+  $('#worker-start').disabled = !w || w.error || w.container_state === 'running' || w.image_pulled === false;
+  const models = modelOptions();
+  fillOnce($('#inf-model'), models);
+  const pols = ((S.cy && S.cy.policies) || []).map((p) => ({ value: p.policy_id, label: p.label }));
+  const sel = models.find((m) => m.value === $('#inf-model').value);
+  fillOnce($('#inf-policy'), pols, sel && sel.policy ? `lerobot:${sel.policy}` : 'lerobot:act');
+  const dual = $('#cy-robot').value === 'omx_dual';
+  $('#inf-sync').disabled = dual;
+  if (dual) $('#inf-sync').checked = false;
+  $('#inf-sync-hint').textContent = dual ? 'omx_dual 은 Slow Start 대신, 시작 전에 자세 start 로 두 팔을 옮깁니다(충돌 방지를 켜야 합니다).' : '';
+  const env = (S.status && S.status.start_env) || {};
+  const followerOnly = S.status && S.status.arms_up && env.LEADER === '0';
+  const running = inf && [1, 2, 4].includes(inf.inference_phase);
+  const workerUp = !!(w && w.container_state === 'running');
+  $('#inf-start').disabled = !on || running || !followerOnly || !workerUp;
+  $('#inf-start').title = !followerOnly ? '추론은 "팔로워만"으로 켰을 때 합니다.' : !workerUp ? 'LeRobot worker를 먼저 켭니다.' : '';
+  $('#inf-stop').disabled = !on || !running;
+  $('#inf-resume').disabled = !on || !inf || inf.inference_phase !== 3;
+  $('#inf-unload').disabled = !on || !inf || inf.runtime_state === 'unloaded';
+}
+
+async function infStart(action = 'start') {
+  if (!await ensureRobotType()) return;
+  const mode = $('input[name="inf-mode"]:checked').value;
+  const body = {
+    op: 'infer', action, model: $('#inf-model').value, policy_id: $('#inf-policy').value, mode,
+    instruction: $('#inf-instr').value.trim(), inference_hz: Number($('#inf-hz').value) || 15,
+    initial_pose_sync: $('#inf-sync').checked, initial_pose_sync_duration_s: Number($('#inf-sync-s').value) || 5,
+    robot_type: $('#cy-robot').value,
+  };
+  if (mode === 'robot') {
+    const st = S.status || {};
+    const multi = ((st.start_env || {}).SETS || '').includes(',');
+    let html = '<p>모델의 목표가 실제 팔로 갑니다. 새 모델은 3D 시뮬레이션으로 먼저 확인합니다.</p>';
+    if (multi) html += `<p>정책 명령 관문(configs/dual_arm.yaml)의 관절 범위와 이동량 제한을 거쳐 갑니다. ${st.gate ? '' : '<span class="warn">관문이 꺼져 있어 목표가 팔에 닿지 않습니다.</span>'}</p>`;
+    if (multi && !st.guard) html += '<p class="warn">충돌 방지가 꺼져 있습니다. 두 팔이 부딪혀도 막지 않습니다.</p>';
+    html += '<p>손을 "모두 끄기"와 12 V 플러그 가까이에 두세요.</p>';
+    if (!await confirmDialog('실제 팔로 추론합니다', html, '시작', true)) return;
+  }
+  const out = await cyclo(body);
+  if (out.success) toast(out.message || '시작했습니다.');
+}
+
+function onKey(e) {
+  if (S.tab !== 'drive' || $('#confirm').open) return;
+  const tag = (e.target.tagName || '').toLowerCase();
+  if (['input', 'select', 'textarea'].includes(tag) || e.target.isContentEditable) return;
+  if ($('.cy-pane[data-cy="record"]').hidden) return;
+  if (e.code !== 'Space' && e.code !== 'Escape') return;
+  e.preventDefault();
+  // A held key repeats; a focused button would also act on the key and fire a second time.
+  if (e.repeat) return;
+  if (tag === 'button') e.target.blur();
+  if (e.code === 'Space') {
+    const r = recState();
+    if (R.countdown) return;
+    if (r && r.record_phase === 1) recSave(); else if (!$('#rec-start').disabled) recStart();
+  } else if (e.code === 'Escape') {
+    recCancel();
+  }
+}
+
+function renderRaw() {
+  const rows = (S.cy && S.cy.recordings) || [];
+  const data = S.cy && S.cy.agent && S.cy.agent.data;
+  const conv = data && data.operation_type === 1 ? data : null;
+  $('#conv-status').textContent = conv ? `변환 ${({ 0: '대기', 1: '진행 중', 2: '끝남', 3: '실패', 4: '취소' })[conv.status] || conv.status} ${Math.round(conv.progress_percentage || 0)}% ${conv.stage || ''} ${conv.status === 3 ? conv.message : ''}` : (cycloReady() ? '' : 'Cyclo가 켜져 있어야 변환합니다.');
+  const busy = conv && conv.status === 1;
+  $('#raw-table').className = 'data';
+  $('#raw-table').innerHTML = '<thead><tr><th>녹화 원본</th><th>로봇</th><th>에피소드</th><th>변환본</th><th></th></tr></thead><tbody>'
+    + (rows.length ? rows.map((r) => `<tr><td>${esc(r.name)}${r.encoding ? `<div class="hint">영상 마무리 중 ${r.encoding}개</div>` : ''}${
+      (r.failed || []).length ? `<div class="problem">영상이 완성되지 않은 에피소드: ${esc(r.failed.join(', '))}</div>` : ''}</td><td>${esc(r.robot || '')}</td>
+      <td class="n">${r.episodes}</td><td>${r.converted_episodes != null ? `${r.converted_episodes}개${r.converted_episodes !== r.episodes ? ' <span class="problem">원본과 다름</span>' : ''}` : '–'}</td>
+      <td><button class="btn small" data-convert="${esc(r.name)}" ${!cycloReady() || busy || r.encoding ? 'disabled' : ''}>${r.converted_episodes != null ? '다시 변환' : '변환'}</button></td></tr>`).join('')
+      : '<tr class="empty-row"><td colspan="5">아직 없습니다. 조종 탭의 녹화로 만듭니다.</td></tr>')
+    + '</tbody>';
+  $$('#raw-table [data-convert]').forEach((b) => { b.onclick = () => convertRaw(b.dataset.convert); });
+}
+
+async function convertRaw(folder) {
+  const fps = Number($('#conv-fps').value) || 15;
+  if (!await confirmDialog('LeRobot v3.0으로 변환', `<p>${esc(folder)} → lerobot/${esc(folder)}_lerobot_v30 (${fps} fps). 이미 있으면 새로 만듭니다.</p>`, '변환')) return;
+  const out = await cyclo({ op: 'convert', folder, fps });
+  if (out.success) toast('변환을 시작했습니다.');
+}
+
 // ------------------------------------------------------------------ learning
 
 function fmtTime(t) {
@@ -538,7 +899,7 @@ function renderLearn() {
     + (L.datasets.length ? L.datasets.map((d) => `<tr><td><div>${esc(d.name)}</div>${d.problem ? `<div class="problem">${esc(d.problem)}</div>` : ''}</td>
       <td class="n">${d.episodes ?? ''}</td><td class="n">${d.frames ?? ''}</td><td class="n">${d.fps ?? ''}</td>
       <td>${esc(d.cameras.join(', '))}</td><td>${esc(d.robot || '')}</td></tr>`).join('')
-      : '<tr class="empty-row"><td colspan="6">없습니다. Cyclo에서 녹화한 뒤 Data Tools &gt; Convert Dataset 으로 v3.0으로 바꾸거나, 시험용 데이터를 만듭니다.</td></tr>')
+      : '<tr class="empty-row"><td colspan="6">없습니다. 위의 녹화 원본을 변환하거나 시험 데이터를 만듭니다.</td></tr>')
     + '</tbody>';
 
   $('#model-table').className = 'data';
@@ -568,6 +929,7 @@ function renderLearn() {
 
   const running = L.container && L.container.status === 'running' ? L.container.job : null;
   if (!S.ljobId && (running || L.jobs.length)) selectLearnJob(running || L.jobs[0].id);
+  else if (!S.ljobId) renderLearnJob();
 }
 
 function copyText(text) {
@@ -665,7 +1027,7 @@ async function pollLearnJob(now = false) {
 
 function renderLearnJob() {
   const d = S.ljob;
-  if (!d) return;
+  if (!d) { $('#ljob-log').textContent = '학습·평가·내보내기를 시작하거나 작업 기록에서 고릅니다.'; return; }
   const m = d.meta;
   $('#ljob-title').textContent = m.label;
   $('#ljob-cmd').textContent = '$ ' + m.command;
@@ -804,6 +1166,26 @@ async function init() {
   $('#f-export-model').addEventListener('change', () => { if ($('#f-export-name').dataset.auto === '1') { $('#f-export-name').value = ''; suggestNames(); } });
   $('#f-export-name').addEventListener('input', (e) => { e.target.dataset.auto = ''; });
   $('#btn-lstop').addEventListener('click', stopLearn);
+  $$('#cy-kinds button').forEach((b) => b.addEventListener('click', () => {
+    $$('#cy-kinds button').forEach((x) => x.setAttribute('aria-selected', String(x === b)));
+    $$('.cy-pane').forEach((p) => { p.hidden = p.dataset.cy !== b.dataset.cy; });
+  }));
+  $('#cy-robot').addEventListener('change', () => { ensureRobotType(); renderCyclo(); });
+  $('#rec-start').addEventListener('click', recStart);
+  $('#rec-save').addEventListener('click', recSave);
+  $('#rec-cancel').addEventListener('click', recCancel);
+  ['#rec-num', '#rec-name'].forEach((id) => $(id).addEventListener('change', () => { R.prepared = ''; refreshCyclo(); }));
+  document.addEventListener('keydown', onKey);
+  $('#worker-start').addEventListener('click', async () => {
+    if (!await confirmDialog('LeRobot worker 켜기', '<p>Cyclo의 LeRobot 추론 컨테이너를 켭니다. GPU 메모리를 씁니다.</p>', '켜기')) return;
+    const out = await cyclo({ op: 'worker', action: 'start' });
+    if (out.success) toast('worker를 켰습니다.');
+  });
+  $('#inf-start').addEventListener('click', () => infStart('start'));
+  $('#inf-resume').addEventListener('click', () => infStart('resume'));
+  $('#inf-stop').addEventListener('click', () => cyclo({ op: 'infer', action: 'stop' }));
+  $('#inf-unload').addEventListener('click', () => cyclo({ op: 'infer', action: 'finish' }));
+  $('#inf-model').addEventListener('change', () => { $('#inf-policy').dataset.key = ''; renderInfer(); });
   const canvas = $('#loss-canvas');
   canvas.addEventListener('mousemove', lossHover);
   canvas.addEventListener('mouseleave', () => drawLoss(lossPoints));
@@ -818,10 +1200,18 @@ async function init() {
   let tab = 'drive';
   try { tab = localStorage.getItem('omx-panel-tab') || 'drive'; } catch (e) { /* storage unavailable */ }
   if (['#drive', '#learn'].includes(location.hash)) tab = location.hash.slice(1);
-  showTab(tab === 'learn' ? 'learn' : 'drive');
+  const pane = ['#record', '#infer'].includes(location.hash) ? location.hash.slice(1) : null;
+  showTab(tab === 'learn' && !pane ? 'learn' : 'drive');
+  if (pane) $(`#cy-kinds button[data-cy="${pane}"]`).click();
   await refreshStatus();
   setInterval(refreshStatus, 1500);
   setInterval(refreshLive, 300);
+  let cyBusy = false;
+  setInterval(async () => {
+    if (cyBusy || document.hidden) return;
+    cyBusy = true;
+    try { await refreshCyclo(); } finally { cyBusy = false; }
+  }, 1000);
   setInterval(() => { if (S.tab === 'learn') refreshLearn(); }, 5000);
   setInterval(async () => {   // configs may change while the page is open (./omx ports)
     try {

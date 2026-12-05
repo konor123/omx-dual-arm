@@ -3,7 +3,7 @@
 
 Runs on the PC the arms are connected to, with the Python standard library and PyYAML.
 
-    ./omx panel                  # http://127.0.0.1:7090
+    ./omx panel                  # http://127.0.0.1:7070
     OMX_PANEL_HOST=0.0.0.0 ./omx panel
 
 Robot commands go through ./omx exactly as in a terminal; the confirmations the
@@ -18,6 +18,8 @@ import json
 import os
 import platform
 import re
+import hashlib
+import secrets
 import shlex
 import signal
 import subprocess
@@ -46,9 +48,14 @@ WORKSPACE = CYCLO_DIR / 'docker' / 'workspace'
 CYCLO_URL = f'http://localhost:{os.environ.get("CYCLO_UI_PORT", "7080")}'
 MOCK = os.environ.get('OMX_MOCK', '0') == '1'
 HOST = os.environ.get('OMX_PANEL_HOST', '127.0.0.1')
-PORT = int(os.environ.get('OMX_PANEL_PORT', '7090'))
-BRIDGE_PORT = int(os.environ.get('OMX_PANEL_BRIDGE_PORT', '7091'))
+# Cyclo uses 7080, 7082, 7085, 7090 (rosbridge) and 7100 (supervisor API).
+PORT = int(os.environ.get('OMX_PANEL_PORT', '7070'))
+BRIDGE_PORT = int(os.environ.get('OMX_PANEL_BRIDGE_PORT', '7071'))
 BRIDGE_URL = f'http://127.0.0.1:{BRIDGE_PORT}'
+AGENT_PORT = int(os.environ.get('OMX_PANEL_CYCLO_PORT', '7072'))
+AGENT_URL = f'http://127.0.0.1:{AGENT_PORT}'
+AGENT_IN = '/tmp/omx/cyclo_agent.py'
+SUPERVISOR_URL = f'http://127.0.0.1:{os.environ.get("CYCLO_SUPERVISOR_API_PORT", "7100")}'
 RUN = '/tmp/omx'
 BRIDGE_IN = f'{RUN}/ui_bridge.py'
 ARCH = 'arm64' if platform.machine() in ('aarch64', 'arm64') else 'amd64'
@@ -119,6 +126,16 @@ sed 's/^/env_/' RUN/start.env 2>/dev/null
 '''.replace('RUN', RUN)
 
 
+CYCLO_SCRIPT = r'''
+alive() { [ -f "$1" ] && tr '\0' ' ' < /proc/$(cat "$1")/cmdline 2>/dev/null | grep -q -E "$2" && echo 1 || echo 0; }
+echo "gate=$(alive RUN/policy_gate.pid policy_gate)"
+echo "bringup=$(alive RUN/cyclo.pid 'ros2')"
+echo "cyclo_pid=$(cat RUN/cyclo.pid 2>/dev/null)"
+echo "agent=$(alive RUN/cyclo_agent.pid cyclo_agent)"
+echo "agent_key=$(cat RUN/cyclo_agent.key 2>/dev/null)"
+'''.replace('RUN', RUN)
+
+
 def parse_kv(text):
     out = {}
     for line in text.splitlines():
@@ -164,13 +181,16 @@ def robot_status():
         'start_env': {k[4:]: v for k, v in raw.items() if k.startswith('env_')},
     })
     st['arms_up'] = st['control'] > 0
-    gate = 0
+    craw = {}
     if st['cyclo_container']:
-        rc, out = run(['docker', 'exec', CYCLO, 'sh', '-c',
-                       f'[ -f {RUN}/policy_gate.pid ] && kill -0 $(cat {RUN}/policy_gate.pid) 2>/dev/null && echo 1 || echo 0'],
-                      timeout=5)
-        gate = rc == 0 and out.strip() == '1'
-    st['gate'] = bool(gate)
+        rc, out = run(['docker', 'exec', '-i', CYCLO, 'sh', '-s'], timeout=8, stdin=CYCLO_SCRIPT)
+        if rc == 0:
+            craw = parse_kv(out)
+    st['gate'] = craw.get('gate') == '1'
+    st['cyclo_bringup'] = craw.get('bringup') == '1'
+    st['cyclo_pid'] = craw.get('cyclo_pid', '')
+    st['agent'] = craw.get('agent') == '1'
+    st['agent_key'] = craw.get('agent_key', '')
     st['cyclo_ui'] = st['cyclo_container'] and http_ok(CYCLO_URL)
     return st
 
@@ -243,14 +263,6 @@ class Bridge:
             self.start(want, cfg)
             STATUS.get(fresh=True)
 
-    def loop(self):
-        while True:
-            try:
-                self.tick()
-            except Exception as exc:  # keep supervising; the page shows the note
-                self.note = f'화면 중계 감시 오류: {exc}'
-            time.sleep(2.0)
-
     def state(self):
         try:
             with urllib.request.urlopen(f'{BRIDGE_URL}/state', timeout=1.5) as r:
@@ -260,6 +272,265 @@ class Bridge:
 
 
 BRIDGE = Bridge()
+
+
+# ---------------------------------------------------------------- Cyclo control
+
+class CycloAgent:
+    """Keeps scripts/cyclo_agent.py running in the Cyclo container while Cyclo's bringup is up."""
+
+    def __init__(self):
+        self.token = secrets.token_hex(16)
+        self.token_id = hashlib.sha256(self.token.encode()).hexdigest()[:12]
+        self.note = ''
+        self.lock = threading.Lock()
+
+    def key(self, st):
+        return f'{st["cyclo_pid"]}|{st["zenoh_pid"]}|{self.token_id}|{AGENT_PORT}'
+
+    def stop(self):
+        run(['docker', 'exec', CYCLO, 'sh', '-c',
+             f'pkill -INT -f "{RUN}/cyclo_agent[.]py"; for i in 1 2 3 4 5 6 7 8 9 10; do '
+             f'pgrep -f "{RUN}/cyclo_agent[.]py" >/dev/null || break; sleep 0.2; done; '
+             f'pkill -KILL -f "{RUN}/cyclo_agent[.]py"; rm -f {RUN}/cyclo_agent.pid {RUN}/cyclo_agent.key {RUN}/cyclo_agent.token'],
+            timeout=10)
+
+    def start(self, key):
+        run(['docker', 'exec', CYCLO, 'mkdir', '-p', RUN])
+        rc, _ = run(['docker', 'cp', str(REPO / 'scripts' / 'cyclo_agent.py'), f'{CYCLO}:{AGENT_IN}'])
+        if rc != 0:
+            self.note = 'Cyclo 중계 프로그램을 Cyclo 컨테이너로 복사하지 못했습니다.'
+            return
+        # The token goes through standard input so that it never shows in a process list.
+        rc, _ = run(['docker', 'exec', '-i', CYCLO, 'sh', '-c', f'umask 077; cat > {RUN}/cyclo_agent.token'],
+                    stdin=self.token)
+        script = (f'source /root/ros2_ws/install/setup.bash; echo $$ > {RUN}/cyclo_agent.pid; '
+                  f'echo {shlex.quote(key)} > {RUN}/cyclo_agent.key; '
+                  f'exec python3 -u {AGENT_IN} --port {AGENT_PORT} --token-file {RUN}/cyclo_agent.token '
+                  f'> {RUN}/cyclo_agent.log 2>&1')
+        rc2, _ = run(['docker', 'exec', '-d', CYCLO, 'bash', '-ic', script])
+        self.note = '' if rc == 0 and rc2 == 0 else 'Cyclo 중계 프로그램을 시작하지 못했습니다.'
+
+    def tick(self):
+        with self.lock:
+            st = STATUS.get()
+            if not st['cyclo_container']:
+                return
+            job = JOBS.current
+            stopping = bool(job and job.running and job.argv[1:2] == ['stop'])
+            if not (st['cyclo_bringup'] and st['zenoh']) or stopping:
+                if st['agent']:
+                    self.stop()
+                    STATUS.get(fresh=True)
+                return
+            want = self.key(st)
+            if st['agent'] and st['agent_key'] == want:
+                return
+            if st['agent']:
+                self.stop()
+            self.start(want)
+            STATUS.get(fresh=True)
+
+    def state(self):
+        try:
+            with urllib.request.urlopen(f'{AGENT_URL}/state', timeout=1.5) as r:
+                return json.loads(r.read())
+        except (urllib.error.URLError, OSError, ValueError):
+            return None
+
+    def call(self, body, timeout=40):
+        req = urllib.request.Request(f'{AGENT_URL}/call', data=json.dumps(body).encode(), method='POST',
+                                     headers={'X-Token': self.token, 'Content-Type': 'application/json'})
+        try:
+            with urllib.request.urlopen(req, timeout=timeout + 5) as r:
+                return json.loads(r.read())
+        except urllib.error.HTTPError as exc:
+            try:
+                return {'success': False, 'message': json.loads(exc.read()).get('error', str(exc))}
+            except ValueError:
+                return {'success': False, 'message': str(exc)}
+        except (urllib.error.URLError, OSError) as exc:
+            return {'success': False, 'unknown': True, 'message': f'Cyclo 중계와 연결하지 못했습니다 ({exc}).'}
+
+
+AGENT = CycloAgent()
+
+
+def supervisor(path, method='GET', timeout=5):
+    req = urllib.request.Request(f'{SUPERVISOR_URL}{path}', method=method, data=b'' if method == 'POST' else None)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return json.loads(r.read())
+    except urllib.error.HTTPError as exc:
+        try:
+            detail = json.loads(exc.read())
+        except ValueError:
+            detail = {}
+        return {'error': detail.get('detail') or detail.get('message') or str(exc)}
+    except (urllib.error.URLError, OSError, ValueError) as exc:
+        return {'error': f'Cyclo 관리 API에 닿지 않습니다 ({exc}).'}
+
+
+class Catalog:
+    """LeRobot policies from Cyclo's policy catalog, read once."""
+
+    def __init__(self):
+        self.value = None
+
+    def get(self):
+        if self.value is None:
+            data = supervisor('/policies/catalog')
+            for rt in (data.get('runtimes') or []) if 'error' not in data else []:
+                if rt.get('id') == LEROBOT_RUNTIME:
+                    self.value = [{'policy_id': m.get('policy_id'), 'label': m.get('label'), 'id': m.get('id'),
+                                   'requires_instruction': bool(m.get('requires_instruction'))}
+                                  for m in rt.get('models') or [] if m.get('policy_id')]
+        return self.value or []
+
+
+CATALOG = Catalog()
+LEROBOT_RUNTIME = 'lerobot'
+TASK_FIELD = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$')
+
+
+STALE_ENCODE_S = 300
+SESSIONS_DIR = WORKSPACE / 'omx_ui' / 'sessions'
+DISCARD_REASONS = ('guard_hold', 'grasp_miss', 'fold_fail', 'other')
+
+
+def task_folder(task):
+    return WORKSPACE / 'rosbag2' / f'Task_{task["task_num"]}_{task["task_name"]}_MCAP'
+
+
+def saved_episodes(folder):
+    """Episode numbers of a raw recording folder whose episode Cyclo has archived."""
+    return {int(p.parent.name) for p in folder.glob('*/episode_info.json') if p.parent.name.isdigit()}
+
+
+def scan_recordings():
+    root = WORKSPACE / 'rosbag2'
+    out = []
+    if not root.is_dir():
+        return out
+    for d in sorted(root.iterdir()):
+        if not d.is_dir():
+            continue
+        eps = []
+        now = time.time()
+        for info_path in d.glob('*/episode_info.json'):
+            info = read_json(info_path) or {}
+            video = info.get('transcoding_status')
+            if video not in ('done', 'not_required', 'failed'):
+                # An encode that has not moved for a while was cut short (for example by ./omx stop).
+                video = 'stale' if now - info_path.stat().st_mtime > STALE_ENCODE_S else 'pending'
+            eps.append({'index': info_path.parent.name, 'robot': info.get('robot_type'), 'video': video})
+        if not eps:
+            continue
+        eps.sort(key=lambda e: int(e['index']) if e['index'].isdigit() else 1 << 30)
+        conv = read_json(WORKSPACE / 'lerobot' / f'{d.name}_lerobot_v30' / 'meta' / 'info.json') or {}
+        out.append({'name': d.name, 'episodes': len(eps), 'robot': eps[0]['robot'],
+                    'encoding': sum(1 for e in eps if e['video'] == 'pending'),
+                    'failed': [e['index'] for e in eps if e['video'] in ('failed', 'stale')],
+                    'converted_episodes': conv.get('total_episodes'), 'mtime': d.stat().st_mtime,
+                    'converted_path': f'/workspace/lerobot/{d.name}_lerobot_v30' if conv else None})
+    out.sort(key=lambda r: r['mtime'], reverse=True)
+    return out
+
+
+def record_task(task):
+    if not isinstance(task, dict):
+        raise BadRequest('과제 정보가 없습니다.')
+    num, name = str(task.get('task_num') or '').strip(), str(task.get('task_name') or '').strip()
+    if not TASK_FIELD.match(num) or not TASK_FIELD.match(name):
+        raise BadRequest('과제 번호와 이름은 영문·숫자·_- 로 적으세요.')
+    instruction = ' '.join(str(task.get('instruction') or '').split())
+    if len(instruction) > 300:
+        raise BadRequest('지시문이 너무 깁니다.')
+    return {'task_num': num, 'task_name': name, 'task_type': 'record',
+            'task_instruction': [instruction or name], 'control_hz': 100}
+
+
+RECORD_ACTIONS = {
+    'prepare': ('SET_TASK_INFO', 'PREPARE_SESSION'),
+    'start': ('START_SEGMENT',),
+    'save': ('STOP_SEGMENT', 'FINISH_EPISODE'),
+    'cancel': ('CANCEL_SEGMENT',),
+}
+
+
+def cyclo_calls(body, recordings=None, catalog=None):
+    """The agent calls, in order, for a request from the page."""
+    op = body.get('op')
+    if op == 'robot_types':
+        return [{'service': 'robot_types'}]
+    if op == 'robot_type':
+        rt = str(body.get('robot_type') or '')
+        if not NAME.match(rt):
+            raise BadRequest('로봇 종류를 고르세요.')
+        return [{'service': 'set_robot_type', 'robot_type': rt}]
+    if op == 'record':
+        task = record_task(body.get('task'))
+        action = body.get('action')
+        if action == 'discard':
+            index = body.get('episode')
+            if not isinstance(index, int) or isinstance(index, bool) or index < 0:
+                raise BadRequest('버릴 에피소드 번호가 없습니다.')
+            # DISCARD_EPISODE: segment_index N > 0 targets full episode N - 1 (SendCommand.srv).
+            return [{'service': 'command', 'command': 'DISCARD_EPISODE', 'task': task, 'segment_index': index + 1}]
+        if action not in RECORD_ACTIONS:
+            raise BadRequest(f'모르는 녹화 명령: {action}')
+        timeout = 120 if action == 'save' else 40
+        return [{'service': 'command', 'command': c, 'task': task, 'segment_index': 0, 'timeout': timeout}
+                for c in RECORD_ACTIONS[action]]
+    if op == 'convert':
+        folder = str(body.get('folder') or '')
+        names = {r['name'] for r in (recordings if recordings is not None else scan_recordings())}
+        if folder not in names:
+            raise BadRequest('변환할 녹화 원본을 고르세요.')
+        fps = int(body.get('fps') or 15)
+        if not 1 <= fps <= 60:
+            raise BadRequest('fps는 1부터 60까지입니다.')
+        return [{'service': 'command', 'command': 'CONVERT_MP4', 'segment_index': 0, 'conversion_fps': fps,
+                 'convert_v30': True, 'convert_v21': False,
+                 # CONVERT_MP4 reads task_instruction as source folders; empty means task_name alone.
+                 'task': {'task_name': folder, 'task_type': 'record', 'task_instruction': []}}]
+    if op == 'infer':
+        action = body.get('action')
+        if action in ('stop', 'finish'):
+            return [{'service': 'command', 'command': 'STOP_INFERENCE' if action == 'stop' else 'FINISH',
+                     'task': {'task_type': 'inference'}, 'segment_index': 0}]
+        if action not in ('start', 'resume'):
+            raise BadRequest(f'모르는 추론 명령: {action}')
+        model = host_path(body.get('model'))
+        if not (model / 'config.json').exists():
+            raise BadRequest('모델 폴더를 고르세요(config.json 이 있는 폴더).')
+        policies = {p['policy_id']: p for p in (catalog if catalog is not None else CATALOG.get())}
+        policy_id = body.get('policy_id')
+        if policy_id not in policies:
+            raise BadRequest('정책 종류를 고르세요.')
+        mode = body.get('mode')
+        if mode not in ('simulation', 'robot'):
+            raise BadRequest('3D 시뮬레이션과 실제 팔 가운데 고르세요.')
+        instruction = ' '.join(str(body.get('instruction') or '').split())
+        if policies[policy_id]['requires_instruction'] and not instruction:
+            raise BadRequest('이 정책은 지시문이 필요합니다. 녹화 때와 같은 문장을 넣으세요.')
+        hz = int(body.get('inference_hz') or 15)
+        if not 1 <= hz <= 100:
+            raise BadRequest('추론 주기는 1부터 100 Hz까지입니다.')
+        sync = bool(body.get('initial_pose_sync'))
+        duration = float(body.get('initial_pose_sync_duration_s') or 5.0)
+        if sync and body.get('robot_type') == 'omx_dual':
+            raise BadRequest('omx_dual 은 Slow Start 를 쓰지 않습니다. 먼저 자세 start 로 두 팔을 옮기세요.')
+        if sync and not 1 <= duration <= 60:
+            raise BadRequest('Slow Start 시간은 1초부터 60초까지입니다.')
+        task = {'task_name': 'inference', 'task_type': 'inference', 'task_instruction': [instruction] if instruction else [],
+                'policy_path': container_path(model), 'policy_id': policy_id, 'service_type': LEROBOT_RUNTIME,
+                'inference_mode': mode, 'tags': [f'inference_mode:{mode}'], 'control_hz': 100, 'inference_hz': hz,
+                'chunk_align_window_s': 0.3, 'action_request_mode': 'async', 'acceleration_mode': 'pytorch',
+                'action_steps': 0, 'initial_pose_sync': sync, 'initial_pose_sync_duration_s': duration}
+        return [{'service': 'command', 'command': 'START_INFERENCE' if action == 'start' else 'RESUME_INFERENCE',
+                 'task': task, 'segment_index': 0, 'timeout': 60}]
+    raise BadRequest(f'모르는 요청: {op}')
 
 
 # ---------------------------------------------------------------- ./omx jobs
@@ -272,6 +543,9 @@ class OmxJob:
         self.started, self.ended = time.time(), None
         env = dict(os.environ)
         env.pop('ASSUME_YES', None)
+        # One controller: ./omx start would open the Cyclo web screen, a second place to record from.
+        env.pop('DISPLAY', None)
+        env.pop('WAYLAND_DISPLAY', None)
         self.proc = subprocess.Popen(argv, cwd=REPO, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                      stderr=subprocess.STDOUT, env=env, start_new_session=True)
         threading.Thread(target=self.read, daemon=True).start()
@@ -727,7 +1001,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/api/status':
                 st = STATUS.get()
                 job = JOBS.current
-                return self.send_json({'status': st, 'bridge_note': BRIDGE.note,
+                return self.send_json({'status': st, 'bridge_note': BRIDGE.note or AGENT.note,
                                        'job': job.view(len(job.lines) + job.dropped) if job else None})
             if path == '/api/live':
                 return self.send_json({'live': BRIDGE.state(), 'server_time': time.time()})
@@ -750,6 +1024,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(LEARN.job(q.get('id', ''), int(q.get('since', 0))))
             if path == '/api/gpu':
                 return self.send_json(gpu())
+            if path == '/api/cyclo':
+                st = STATUS.get()
+                worker = supervisor(f'/backends/{LEROBOT_RUNTIME}/status') if st['cyclo_container'] else None
+                return self.send_json({
+                    'bringup': st['cyclo_bringup'], 'agent': AGENT.state() if st['agent'] else None,
+                    'agent_note': AGENT.note, 'recordings': scan_recordings(), 'models': scan_models(),
+                    'policies': CATALOG.get() if st['cyclo_container'] else [], 'worker': worker,
+                    'tasks': omx_lerobot.TASKS, 'record': self.record_view(),
+                })
             self.send_json({'error': '없는 주소입니다.'}, 404)
         except BadRequest as exc:
             self.send_json({'error': str(exc)}, 400)
@@ -783,11 +1066,21 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(LEARN.start(body))
             if path == '/api/learn/stop':
                 return self.send_json({'job': LEARN.stop()})
+            if path == '/api/cyclo':
+                return self.send_json(cyclo_run(body))
             self.send_json({'error': '없는 주소입니다.'}, 404)
         except (BadRequest, ValueError, TypeError) as exc:
             self.send_json({'error': str(exc)}, 400)
         except Busy as exc:
             self.send_json({'error': str(exc)}, 409)
+
+    def record_view(self):
+        q = self.query()
+        try:
+            task = record_task({'task_num': q.get('task_num'), 'task_name': q.get('task_name')})
+        except BadRequest:
+            return None
+        return RECORDER.view(task)
 
     def static(self, name):
         target = (STATIC / name).resolve()
@@ -837,11 +1130,243 @@ def interrupted(*_):
     raise KeyboardInterrupt
 
 
+ARCHIVE_WAIT_S = 30
+
+
+def run_calls(calls):
+    results = []
+    for call in calls:
+        out = AGENT.call(call, timeout=float(call.get('timeout') or 40))
+        # Right after a save Cyclo still archives the episode and refuses the next start for a few seconds.
+        deadline = time.monotonic() + ARCHIVE_WAIT_S
+        while (call.get('command') == 'START_SEGMENT' and not out.get('success')
+               and 'archive still running' in str(out.get('message')) and time.monotonic() < deadline):
+            time.sleep(0.5)
+            out = AGENT.call(call, timeout=float(call.get('timeout') or 40))
+        results.append(dict(out, command=call.get('command') or call['service']))
+        if not out.get('success'):
+            break
+    last = results[-1]
+    return {'results': results, 'success': all(r.get('success') for r in results) and len(results) == len(calls),
+            'unknown': bool(last.get('unknown')), 'message': last.get('message', '')}
+
+
+def events_state(start, end):
+    """Whether the collision guard events of an episode are known: ok, guard_off or unknown (SPEC-300 REQ-DUA-014)."""
+    if not (start['bridge'] and end['bridge']) or start['counts'] is None or end['counts'] is None:
+        return 'unknown', None
+    diff = {k: v - start['counts'].get(k, 0) for k, v in end['counts'].items() if v - start['counts'].get(k, 0) > 0}
+    if not (start['guard'] and end['guard']):
+        return 'guard_off', diff
+    return 'ok', diff
+
+
+class Recorder:
+    """Episodes recorded from the panel: which folder each one became, its guard events, discards.
+
+    Kept on disk per raw recording folder (workspace/omx_ui/sessions/<folder>.json), so a page reload
+    or a panel restart keeps the batch. The episode number comes from the folder Cyclo archived.
+    """
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.current = None
+        self.timer = None
+        self.seq = 0
+
+    @staticmethod
+    def snapshot():
+        live = BRIDGE.state()
+        st = STATUS.get(fresh=True)
+        return {'counts': (live or {}).get('event_counts'), 'guard': bool(st.get('guard')), 'bridge': live is not None}
+
+    @staticmethod
+    def path(folder_name):
+        return SESSIONS_DIR / f'{folder_name}.json'
+
+    def load(self, folder_name):
+        return read_json(self.path(folder_name)) or {'started': time.time(), 'episodes': []}
+
+    def store(self, folder_name, data):
+        SESSIONS_DIR.mkdir(parents=True, exist_ok=True)
+        tmp = self.path(folder_name).with_suffix('.tmp')
+        tmp.write_text(json.dumps(data, ensure_ascii=False), encoding='utf-8')
+        tmp.replace(self.path(folder_name))
+
+    def view(self, task):
+        folder = task_folder(task)
+        cur = self.current
+        return {'folder': folder.name, 'session': self.load(folder.name),
+                'current': {k: cur[k] for k in ('started', 'max_s', 'folder')} if cur else None}
+
+    def start(self, task, max_s):
+        if not 0 <= max_s <= 3600:
+            raise BadRequest('에피소드 길이는 0부터 3600초까지입니다.')
+        folder = task_folder(task)
+        snap = self.snapshot()
+        out = run_calls(cyclo_calls({'op': 'record', 'action': 'start', 'task': task}))
+        if out['success']:
+            with self.lock:
+                self.seq += 1
+                self.current = {'seq': self.seq, 'task': task, 'folder': folder.name, 'started': time.time(),
+                                'max_s': max_s, 'snap': snap, 'before': sorted(saved_episodes(folder))}
+                if self.timer:
+                    self.timer.cancel()
+                self.timer = None
+                if max_s:
+                    self.timer = threading.Timer(max_s, self.auto_save, args=(self.seq,))
+                    self.timer.daemon = True
+                    self.timer.start()
+        return out
+
+    def auto_save(self, seq):
+        cur = self.current
+        if cur and cur['seq'] == seq:
+            self.save(cur['task'], auto=True)
+
+    def save(self, task, auto=False):
+        with self.lock:
+            cur = self.current
+            if self.timer:
+                self.timer.cancel()
+                self.timer = None
+        out = run_calls(cyclo_calls({'op': 'record', 'action': 'save', 'task': task}))
+        if not out['success']:
+            return out
+        folder = task_folder(task)
+        before = set(cur['before']) if cur and cur['folder'] == folder.name else None
+        index = None
+        if before is not None:
+            deadline = time.monotonic() + 15
+            while time.monotonic() < deadline:
+                new = saved_episodes(folder) - before
+                if new:
+                    index = max(new)
+                    break
+                time.sleep(0.3)
+        end = self.snapshot()
+        state, events = events_state(cur['snap'], end) if cur else ('unknown', None)
+        ep = {'index': index, 'seconds': round(time.time() - cur['started'], 2) if cur else None,
+              'events': events, 'events_state': state, 'saved': time.time(), 'auto': auto}
+        with self.lock:
+            if self.current is cur:
+                self.current = None
+            data = self.load(folder.name)
+            data['episodes'].append(ep)
+            self.store(folder.name, data)
+        out['episode'] = ep
+        if index is None:
+            out['message'] = '저장했지만 어느 에피소드 폴더가 됐는지 찾지 못했습니다. 녹화 원본 폴더를 확인하세요.'
+        return out
+
+    def cancel(self, task):
+        with self.lock:
+            if self.timer:
+                self.timer.cancel()
+                self.timer = None
+            self.current = None
+        return run_calls(cyclo_calls({'op': 'record', 'action': 'cancel', 'task': task}))
+
+    def discard(self, task, index, reason):
+        if reason not in DISCARD_REASONS:
+            raise BadRequest('버리는 사유를 고르세요.')
+        calls = cyclo_calls({'op': 'record', 'action': 'discard', 'task': task, 'episode': index})
+        folder = task_folder(task)
+        if index not in saved_episodes(folder):
+            raise BadRequest(f'{folder.name} 에 저장된 에피소드 {index} 가 없습니다.')
+        # Cyclo discards in the folder of its current task: make sure that is this task first.
+        current = ((AGENT.state() or {}).get('recording') or {}).get('task_info') or {}
+        if (current.get('task_num'), current.get('task_name')) != (task['task_num'], task['task_name']):
+            prep = run_calls(cyclo_calls({'op': 'record', 'action': 'prepare', 'task': task}))
+            if not prep['success']:
+                return prep
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                current = ((AGENT.state() or {}).get('recording') or {}).get('task_info') or {}
+                if (current.get('task_num'), current.get('task_name')) == (task['task_num'], task['task_name']):
+                    break
+                time.sleep(0.3)
+            else:
+                return {'success': False, 'message': 'Cyclo의 현재 과제를 이 과제로 바꾸지 못해 버리지 않았습니다.', 'results': []}
+        before = saved_episodes(folder)
+        out = run_calls(calls)
+        if not out['success']:
+            return out
+        # Cyclo answers "No saved subtasks found" even when it removed the episode: judge by the folders.
+        deadline = time.monotonic() + 5
+        while index in saved_episodes(folder) and time.monotonic() < deadline:
+            time.sleep(0.3)
+        after = saved_episodes(folder)
+        if index in after or before - after != {index}:
+            return dict(out, success=False,
+                        message=f'에피소드 {index} 를 지웠는지 확인하지 못했습니다(남은 번호 {sorted(after)}). 녹화 원본을 확인하세요.')
+        with self.lock:
+            data = self.load(folder.name)
+            for ep in data['episodes']:
+                if ep.get('index') == index and not ep.get('discarded'):
+                    ep['discarded'] = reason
+                    break
+            else:
+                data['episodes'].append({'index': index, 'discarded': reason, 'events_state': 'unknown', 'events': None})
+            self.store(folder.name, data)
+        return dict(out, message=f'에피소드 {index} 를 지웠습니다.')
+
+    def new_batch(self, task):
+        folder = task_folder(task)
+        with self.lock:
+            p = self.path(folder.name)
+            if p.exists():
+                p.replace(p.with_name(f'{folder.name}-{time.strftime("%Y%m%d-%H%M%S")}.json'))
+        return {'success': True, 'message': '새 묶음을 시작합니다.'}
+
+
+RECORDER = Recorder()
+
+
+def cyclo_run(body):
+    """Runs the agent calls for a page request in order, stopping at the first that is not done."""
+    if body.get('op') == 'worker':
+        if body.get('action') != 'start':
+            raise BadRequest('worker는 켜기만 합니다. 끄기는 ./omx stop 이나 Cyclo 폴더의 container.sh 로 합니다.')
+        # Start only: never build, pull or recreate (the image must keep the GPU_ARCH it was built with).
+        out = supervisor(f'/backends/{LEROBOT_RUNTIME}/start', method='POST', timeout=120)
+        return {'results': [out], 'success': 'error' not in out, 'message': out.get('error') or out.get('message', '')}
+    st = STATUS.get()
+    if not st['agent']:
+        raise Busy('Cyclo가 켜져 있지 않습니다. 켜기에서 "Cyclo(녹화·추론) 켜기"를 고르고 켜세요.')
+    if body.get('op') == 'record':
+        task = record_task(body.get('task'))
+        action = body.get('action')
+        if action == 'start':
+            return RECORDER.start(task, int(body.get('max_s') or 0))
+        if action == 'save':
+            return RECORDER.save(task)
+        if action == 'cancel':
+            return RECORDER.cancel(task)
+        if action == 'discard':
+            index = body.get('episode')
+            cyclo_calls(body)   # validates the episode number
+            return RECORDER.discard(task, index, body.get('reason'))
+        if action == 'new_batch':
+            return RECORDER.new_batch(task)
+    return run_calls(cyclo_calls(body))
+
+
+def supervise():
+    while True:
+        for part in (BRIDGE, AGENT):
+            try:
+                part.tick()
+            except Exception as exc:  # keep supervising; the page shows the note
+                part.note = f'감시 오류: {exc}'
+        time.sleep(2.0)
+
+
 def main():
     # Ctrl + C and SIGTERM both end the server through the cleanup below, even when started in the background.
     signal.signal(signal.SIGINT, interrupted)
     signal.signal(signal.SIGTERM, interrupted)
-    threading.Thread(target=BRIDGE.loop, daemon=True).start()
+    threading.Thread(target=supervise, daemon=True).start()
     server = ThreadingHTTPServer((HOST, PORT), Handler)
     server.daemon_threads = True
     shown = 'localhost' if HOST in ('127.0.0.1', '0.0.0.0') else HOST
@@ -858,9 +1383,13 @@ def main():
         if job and job.running:
             print(f'  "{job.label}"이(가) 아직 실행 중이라 끝날 때까지 기다립니다.', flush=True)
             job.proc.wait()
+        st = STATUS.get(fresh=True)
         with BRIDGE.lock:
-            if STATUS.get(fresh=True).get('bridge'):
+            if st.get('bridge'):
                 BRIDGE.stop()
+        with AGENT.lock:
+            if st.get('agent'):
+                AGENT.stop()
 
 
 if __name__ == '__main__':
