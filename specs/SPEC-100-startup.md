@@ -58,7 +58,7 @@
   - `configs/guard.yaml`이 없다.
   - 켜는 세트가 파일에 없다.
   - `omx_collision_guard.layout.load`가 거부한다. 지금의 관계(`stop_clearance`가 `clearance`보다 크면 거부, 같으면 받음)를 유지하고, 위치, 방향, 문턱값이 모두 유한한지도 검사한다.
-  - launch 인자 `guard`가 `true`가 아니다. `guard`의 기본값은 `true`이고, `guard:=false`와 `guard:=auto`는 `use_mock_hardware:=true`일 때만 받는다. `./omx start`에는 충돌 방지를 끄는 옵션이 없다.
+  - launch 인자 `guard`가 `true`가 아니다. `guard`의 기본값은 `true`이고, `guard:=auto`는 `use_mock_hardware:=true`일 때만 받는다. `guard:=false`(`./omx start --no-guard`, 시작 전 확인 한 번)는 충돌 방지 없이 켠다.
 - REQ-STA-007: 두 세트를 켤 때 충돌 방지가 준비된 뒤에만 다음으로 간다. 준비는 지금 도는 충돌 방지 노드가 켜는 모든 팔로워에서 유효한 관절 상태를 받고 있는 상태다. `/collision_guard/state`(`std_msgs/String`, JSON, 0.5 s마다)는 두 팔 사이 간격 `gap_m`과 팔로워마다 `mode`(`follow`, `held`), `has_state`(유효한 상태를 받고 있는지), `joint1_ok`(최근 상태가 REQ-STA-001, 002를 통과하는지, 상태가 없으면 `null`), `last_state_time`(마지막으로 받은 유효한 상태의 ROS 시각, 초)을 낸다. 각 검사 시점(REQ-STA-003)에서는 검사를 시작한 뒤 받은 `/collision_guard/state`로 판정한다. `state_wait_s` 안에 준비되지 않으면 REQ-STA-004와 같이 끝난다. `./omx start`가 도는 동안 충돌 방지 노드가 끝나면 오류로 끝난다.
 - REQ-STA-008: 충돌 방지는 한 팔의 최근 관절 상태가 REQ-STA-001, 002를 통과할 때만 그 팔의 명령을 넘긴다. 상태가 끊겼거나 1번 관절이 범위 밖이거나 유한하지 않으면 그 팔의 명령을 넘기지 않고 사유를 알린다. 준비 전에 웹 화면이나 다른 프로그램이 보낸 명령도 이 규칙으로 막는다.
 - REQ-STA-009: 충돌 방지가 거부한 명령은 그 팔과 다른 팔의 컨트롤러 입력(`/<세트>/arm_controller/joint_trajectory`) 어디에도 나가지 않는다. 거부할 때 그 팔에 지금 자세를 유지하는 명령을 내는 것은 허용한다.
@@ -111,7 +111,7 @@ cameras:
 
 | 상황 | 응답 |
 |---|---|
-| 두 세트를 켜는데 `guard.yaml`이 없거나 맞지 않거나, 실제 하드웨어에 `guard:=false`나 `auto`를 넘긴다 | 장치를 찾기 전에 끝나고 팔을 켜지 않는다. 종료 코드 1 (REQ-STA-006) |
+| 두 세트를 켜는데 `guard.yaml`이 없거나 맞지 않거나, 실제 하드웨어에 `guard:=auto`를 넘긴다 | 장치를 찾기 전에 끝나고 팔을 켜지 않는다. 종료 코드 1 (REQ-STA-006) |
 | 시작 자세 전 또는 `--no-leader` 준비 알림 전에 검사 실패 | 모든 팔을 끄고 웹 화면을 열지 않는다. 종료 코드 1. 어느 팔인지 알림 (REQ-STA-004) |
 | 리더를 잇기 전에 리더나 팔로워의 검사 실패 | 리더를 잇지 않고, 팔로워를 받치고 끄도록 안내한 뒤 종료 코드 1 (REQ-STA-004) |
 | 충돌 방지가 준비되지 않는다 | 같은 시점의 검사 실패와 같다 (REQ-STA-007) |
@@ -149,7 +149,7 @@ PLAN.md 1단계 완료 기준과 같다.
 | TC-STA-005-03 | M | 리더와 팔로워의 1번 관절 초기값을 모두 2π + 0.1 rad로 둔다 | 연결 가드는 두 값을 일치로 보지만(TC-STA-005-01), 팔로워가 1번 검사에서 먼저 실패해 시작 자세도 리더 연결도 없이 종료 코드 1. 팔로워가 범위 안이면 리더만 한 바퀴 어긋난 경우는 연결 가드가 일치로 보지 않고, 범위 밖이면 2번 검사가 막는다(TC-STA-003-02) |
 | TC-STA-006-01 | M | `guard.yaml` 없이 두 세트를 켠다 | 어느 팔도 켜지 않고 종료 코드 1 |
 | TC-STA-006-02 | M | `right`가 빠진 `guard.yaml`, `stop_clearance` > `clearance`, `clearance`가 NaN인 `guard.yaml`, `stop_clearance` = `clearance`인 `guard.yaml`로 두 세트를 켠다 | 앞의 셋은 팔을 켜지 않고 종료 코드 1. 마지막은 켠다 |
-| TC-STA-006-03 | M | 장치가 없는 컨테이너에서 실제 하드웨어 설정과 `guard:=false`를 함께 넘긴다 | 장치를 찾기 전에 `guard` 인자 때문에 거부하고, 하드웨어 노드가 하나도 뜨지 않는다 |
+| TC-STA-006-03 | M | 장치가 없는 컨테이너에서 실제 하드웨어 설정과 `guard:=auto`를 함께 넘긴다 | 장치를 찾기 전에 `guard` 인자 때문에 거부하고, 하드웨어 노드가 하나도 뜨지 않는다 |
 | TC-STA-007-01 | M | 충돌 방지 노드가 한 팔로워의 관절 상태를 처음부터 받지 못하게 한다. 따로, 준비된 뒤 한 팔로워의 상태를 끊는다 | 앞의 경우 `state_wait_s` 뒤 시작하지 않고 종료 코드 1. 뒤의 경우 `/collision_guard/state`에 그 팔이 끊긴 것과 마지막 시각이 나온다 |
 | TC-STA-008-01 | M | 준비 전과, 한 팔의 1번 관절 상태가 범위 밖인 동안 그 팔에 명령을 보낸다 | 그 팔의 컨트롤러 입력에 나가지 않고 사유가 나온다 |
 | TC-STA-009-01 | M | 두 세트를 켜고 먼저 `left`에 가까운 안전한 명령을, 이어 `right`의 팔에 닿는 궤적을 `/left/leader/joint_trajectory`로 보낸다 | 안전한 명령은 `/left/arm_controller/joint_trajectory`에만 나간다. 닿는 궤적은 거부 사유가 충돌이고, 두 컨트롤러 입력 어디에도 그 궤적이 나가지 않는다. 지금 자세 유지 명령은 허용한다 |

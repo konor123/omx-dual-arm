@@ -14,8 +14,8 @@ With leader:=false only the followers start, as upstream omx_f_follower_ai.launc
 
 With two or more sets the collision guard (omx_collision_guard) sits between
 /<set>/leader/joint_trajectory and each follower, and checks every start pose
-path before it runs. It needs configs/guard.yaml. guard:=false and guard:=auto
-are taken only with mock hardware.
+path before it runs. It needs configs/guard.yaml. guard:=false turns it off
+(./omx start --no-guard); guard:=auto is taken only with mock hardware.
 
 joint1 of the arms is checked at three points: before any follower moves by
 itself (all followers, before every start pose), before a leader is connected
@@ -581,11 +581,11 @@ def launch_setup(context):
     # The guard settings are checked before any device is looked for or any node starts.
     mode = LaunchConfiguration('guard').perform(context).lower()
     if mode not in ('auto', 'true', 'false'):
-        raise RuntimeError(f'guard:={mode} must be true (or, with mock hardware, auto or false).')
-    if mode != 'true' and not use_mock:
+        raise RuntimeError(f'guard:={mode} must be true, false or (with mock hardware) auto.')
+    if mode == 'auto' and not use_mock:
         raise RuntimeError(
-            f'guard:={mode} is taken only with mock hardware. With the arms the collision '
-            'guard always runs when two or more sets start.')
+            'guard:=auto is taken only with mock hardware. With the arms give guard:=true, '
+            'or guard:=false to run without the collision guard (./omx start --no-guard).')
     options['guard'] = use_guard(mode, options['guard_file'], list(sets))
     initial = LaunchConfiguration('mock_initial').perform(context).strip()
     if initial and not use_mock:
@@ -644,7 +644,8 @@ def launch_setup(context):
             RegisterEventHandler(OnProcessExit(target_action=halt, on_exit=after_halt)),
         ]
     elif len(sets) > 1:
-        actions.append(LogInfo(msg='[guard] collision guard off (mock hardware).'))
+        actions.append(LogInfo(msg='[guard] collision guard off (mock hardware).' if use_mock else
+                               '[guard] collision guard OFF. Nothing keeps the arms apart.'))
 
     if sorted(sets) == sorted(DUAL_SETS):
         actions.append(ExecuteProcess(
