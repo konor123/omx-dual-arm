@@ -75,7 +75,7 @@ def main(argv=None) -> int:
     ds = LeRobotDataset('local/omx_dual', root=a.dataset, episodes=episodes)
     print(f'정책 {cfg.type}, 평가 에피소드 {episodes}, {len(ds)}프레임')
 
-    all_err, latencies, per_ep, preds = [], [], {}, []
+    all_err, latencies, per_ep, preds, base_err = [], [], {}, [], []
     current = None
     ep_err: list[np.ndarray] = []
     for idx in range(len(ds)):
@@ -101,6 +101,7 @@ def main(argv=None) -> int:
         pred = action.squeeze(0).float().cpu().numpy()
         preds.append(pred)
         err = np.abs(pred - item[ACTION_KEY].numpy())
+        base_err.append(np.abs(item[STATE_KEY].numpy() - item[ACTION_KEY].numpy()))
         all_err.append(err)
         ep_err.append(err[[0, 1, 2, 3, 4, 6, 7, 8, 9, 10]].mean())
     if ep_err:
@@ -111,15 +112,20 @@ def main(argv=None) -> int:
     arm = [v for k, v in joints.items() if 'gripper' not in k]
     lat = np.array(latencies) * 1000
     chunk_calls = lat[lat > 3 * np.median(lat)] if len(lat) > 10 else lat
+    arm_idx = [i for i, n in enumerate(DUAL_JOINTS) if 'gripper' not in n]
+    baseline = float(np.degrees(np.stack(base_err)[:, arm_idx].mean()))
     result = {
         'policy': cfg.type, 'episodes': episodes, 'frames': int(len(errors)),
         'arm_joint_mae_deg': float(np.mean(arm)),
+        'baseline_hold_state_arm_mae_deg': baseline,
         'gripper_mae': float(np.mean([joints['left_gripper_joint_1'], joints['right_gripper_joint_1']])),
         'per_joint': joints, 'per_episode_arm_mae_deg': per_ep,
         'latency_ms': {'median_step': float(np.median(lat)), 'max': float(lat.max()),
                        'chunk_inference_mean': float(chunk_calls.mean()) if len(chunk_calls) else None},
     }
     print(f'팔 관절 평균 오차 {result["arm_joint_mae_deg"]:.2f}°, 그리퍼 평균 오차 {result["gripper_mae"]:.3f}')
+    print(f'  기준선(지금 관절 상태를 그대로 행동으로): {baseline:.2f}°. 정책이 이보다 크게 낮지 않으면 '
+          '관측을 써서 배운 것이 아니다(열린 고리 평가라 묶음 끝으로 갈수록 정책 쪽이 불리하다)')
     for name, v in joints.items():
         print(f'  {name:24s} {v:7.3f}{"" if "gripper" in name else "°"}')
     print('에피소드별 팔 관절 오차(°): ' + ', '.join(f'{e}: {v:.2f}' for e, v in per_ep.items()))
