@@ -49,6 +49,22 @@ cd omx-dual-arm
 ./omx start left
 ```
 
+### 그리퍼 맞추기
+
+리더 그리퍼와 팔로워 그리퍼는 움직이는 폭이 달라, 리더를 끝까지 닫아도 팔로워가 덜 닫히거나 팔로워가 기계적 끝을 계속 밀 수 있다. `configs/sets.yaml`의 세트에 `leader_gripper_map`을 적으면 리더가 보내는 그리퍼 명령을 선형으로 옮긴다(`scripts/gripper_map.py`).
+
+```yaml
+    leader_gripper_map:
+      leader: [0.193, -2.313]   # 리더 joint_states 그리퍼 값 [끝까지 닫음, 끝까지 엶]
+      follower: [-0.10, 1.0]    # 팔로워 그리퍼 명령 [닫힘, 열림]
+```
+
+1. 맵 없이 그 세트를 켜고, 리더 그리퍼를 끝까지 닫은 채와 끝까지 연 채로 `/<세트>/leader/joint_states`의 `gripper_joint_1` 값을 읽어 `leader`에 적는다.
+2. 팔로워는 값이 클수록 열린다. `follower`의 닫힘은 손가락이 맞닿는 값(이 팔은 −0.106)보다 조금 크게, 열림은 upstream의 열림 1.0으로 둔다. 기계적 끝보다 바깥을 명령하면 그 끝에 닿은 동안 모터가 계속 밀어 뜨거워진다. 천을 집으면 두께만큼의 위치 차로 쥐는 힘이 생긴다.
+3. 다시 켜고 두 끝에서 팔로워 명령이 `follower`의 두 값이 되는지 본다.
+
+맵은 리더 보드에 딸린 값이라 `./omx ports`를 다시 해도 그 보드를 따라간다. 녹화되는 행동도 맵을 거친 명령이므로, 바꾸면 그 전 시연과 그 뒤 시연의 그리퍼 값이 달라진다. 시연을 모으기 전에 정한다. 맵에는 upstream 명령 브로드캐스터에 `scales` 파라미터를 더하는 패치(`patches/open_manipulator/`)가 필요하고, `./omx setup`이 적용·빌드한다. 패치 없이 맵이 있으면 `./omx start`가 팔을 켜지 않는다.
+
 리더를 움직였는데 다른 세트의 팔로워가 따라오면 `./omx stop` 뒤에 `./omx ports`를 다시 실행한다.
 
 ## 끄기
@@ -71,7 +87,7 @@ cd omx-dual-arm
 
 ## 충돌 방지
 
-두 세트 이상을 켜려면 `configs/guard.yaml`이 있어야 한다. 이 파일이 없거나 켜는 세트가 빠졌거나 값이 맞지 않으면(`stop_clearance`가 `clearance`보다 큼, 수가 아니거나 유한하지 않음) `./omx start`가 보드를 찾기 전에 끝나고 어느 팔도 켜지 않는다. 두 세트 이상을 켜면 충돌 방지(`omx_collision_guard`)가 반드시 함께 켜지고 `./omx start`가 `충돌 방지: 켜짐`을 출력한다. 끄는 옵션은 없다.
+두 세트 이상을 켜려면 `configs/guard.yaml`이 있어야 한다. 이 파일이 없거나 켜는 세트가 빠졌거나 값이 맞지 않으면(`stop_clearance`가 `clearance`보다 큼, 수가 아니거나 유한하지 않음) `./omx start`가 보드를 찾기 전에 끝나고 어느 팔도 켜지 않는다. 두 세트 이상을 켜면 충돌 방지(`omx_collision_guard`)가 함께 켜지고 `./omx start`가 `충돌 방지: 켜짐`을 출력한다. `./omx start --no-guard`로 켜면 충돌 방지 없이 리더(또는 정책) 명령이 팔로워로 바로 가고, `guard.yaml`도 보지 않는다. 시작할 때 한 번 확인을 받고(`-y`로 생략), 두 팔이 부딪혀도 아무것도 막지 않는다. 이때는 `./omx pose`를 쓸 수 없고, 시작 자세 경로도 검사하지 않는다.
 
 1. 팔로워로 가는 명령(리더, 웹 화면의 모델 추론, 다른 프로그램)은 모두 충돌 방지를 거친다. 팔로워가 지금 자세에서 그 명령까지 가는 동안 다른 팔로워와 `clearance`보다 가까워지면 그 명령을 보내지 않고 팔로워를 그 자리에 세운다. 다른 팔로워가 가고 있는 자세까지 함께 따진다.
 2. 선 팔로워는 리더를 팔로워 자세 가까이(관절마다 0.5 rad 안) 되돌리면 다시 따라간다. 연결할 때와 같은 기준이라 팔로워가 튀지 않는다.
@@ -239,7 +255,7 @@ poses:
 | `connect_timeout` | `600` | 리더가 맞춰지기를 기다리는 시간(초). 지나면 연결하지 않는다 |
 | `start_pose_timeout` | `30` | 팔로워 하나의 시작 자세에 주는 시간(초). 지나면 시작 자세를 끝내지 못한 것으로 보고 리더를 켜지 않는다 |
 | `use_mock_hardware` | `false` | `true`면 팔 없이 가상 하드웨어로 켠다 |
-| `guard` | `true` | 충돌 방지. 두 세트 이상을 켜면 돌고, `guard_file`이 없거나 맞지 않으면 장치를 찾기 전에 시작하지 않는다. `false`(끔)와 `auto`(파일이 있을 때만 켬)는 `use_mock_hardware:=true`일 때만 받는다 |
+| `guard` | `true` | 충돌 방지. 두 세트 이상을 켜면 돌고, `guard_file`이 없거나 맞지 않으면 장치를 찾기 전에 시작하지 않는다. `false`는 끈다(`./omx start --no-guard`). `auto`(파일이 있을 때만 켬)는 `use_mock_hardware:=true`일 때만 받는다 |
 | `guard_file` | `configs/guard.yaml` | 충돌 방지 설정 |
 | `mock_initial` | 없음 | 시험용. 가상 하드웨어의 관절이 시작하는 값. `left/follower/joint1=1.75,right/leader/joint1=-1.75`처럼 쓴다. `use_mock_hardware:=true`일 때만 받는다. `./omx start`는 가상 하드웨어에서 환경 변수 `OMX_MOCK_INITIAL`을 이 인자로 넘긴다. 정하지 않으면 가상 팔로워의 `gripper_joint_1`은 0.3에서 시작한다(시작 자세 목표가 모두 0이라 0에서 시작하면 시작 자세가 끝나지 않을 수 있다) |
 

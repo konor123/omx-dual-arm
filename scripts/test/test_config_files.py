@@ -10,7 +10,7 @@ SCRIPTS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, SCRIPTS)
 
 from config_tool import cyclo_config  # noqa: E402
-from identify_boards import merge, read_old, write  # noqa: E402
+from identify_boards import camera_devices, merge, read_old, write  # noqa: E402
 
 SETS = {'left': ('/dev/l-leader', '/dev/l-follower'), 'right': ('/dev/r-leader', '/dev/r-follower')}
 
@@ -27,6 +27,15 @@ class PortsRewrite(unittest.TestCase):
         self.assertEqual(data['cameras']['side'], {'device': '/dev/new-side'})
         self.assertEqual(data['data_dir'], '/srv/omx-data')
         self.assertEqual(data['sets']['right'], {'leader_port': '/dev/r-leader', 'follower_port': '/dev/r-follower'})
+
+    def test_gripper_map_follows_leader_board(self):
+        # the boards were swapped between the sets: the calibration moves with the leader board
+        cal = {'leader': [0.193, -2.313], 'follower': [-0.1, 1.0]}
+        old = {'sets': {'left': {'leader_port': '/dev/r-leader', 'follower_port': '/dev/x', 'leader_gripper_map': cal},
+                        'right': {'leader_port': '/dev/gone', 'follower_port': '/dev/y', 'leader_gripper_map': {}}}}
+        data = merge(old, SETS, {})
+        self.assertEqual(data['sets']['right']['leader_gripper_map'], cal)
+        self.assertNotIn('leader_gripper_map', data['sets']['left'])
 
     def test_old_numbered_cameras_are_replaced(self):
         data = merge({'cameras': {'camera1': '/dev/a', 'camera2': '/dev/b'}}, SETS, {'top': '/dev/a', 'side': '/dev/b'})
@@ -156,6 +165,29 @@ class GuardCheck(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn('not found', err)
 
+
+
+class SameModelCameras(unittest.TestCase):
+    """Two cameras of one model share a by-id name; ./omx ports must still list both (by USB port)."""
+
+    def test_twins_listed_by_port_others_by_id(self):
+        real = {
+            '/i/usb-Laptop_Cam-video-index0': '/dev/video0',
+            '/i/usb-Jieli_USB_Composite_Device-video-index0': '/dev/video8',  # udev kept one of the two
+            '/p/pci-0-usb-0:11:1.0-video-index0': '/dev/video0',
+            '/p/pci-0-usb-0:8.3:1.0-video-index0': '/dev/video4',
+            '/p/pci-0-usb-0:7.3:1.0-video-index0': '/dev/video8',
+            '/p/pci-0-usbv2-0:7.3:1.0-video-index0': '/dev/video8',
+        }
+        models = {'/dev/video0': 'Laptop', '/dev/video4': 'HCAM0', '/dev/video8': 'HCAM0'}
+        out = camera_devices(
+            by_id=[k for k in real if k.startswith('/i/')], by_path=[k for k in real if k.startswith('/p/')],
+            realpath=real.get, model=models.get)
+        links = [link for link, _ in out]
+        self.assertEqual(links, ['/i/usb-Laptop_Cam-video-index0',
+                                 '/p/pci-0-usb-0:8.3:1.0-video-index0',
+                                 '/p/pci-0-usb-0:7.3:1.0-video-index0'])
+        self.assertIn('USB 포트 0:8.3', out[1][1])
 
 if __name__ == '__main__':
     unittest.main()

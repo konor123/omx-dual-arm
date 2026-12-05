@@ -35,6 +35,7 @@ usage() {
   pose <이름>      두 팔로워를 configs/poses.yaml 의 자세(start, end, wait)로 한 팔씩 옮긴다 (--no-leader 로 켠 뒤)
 
 start 옵션: --no-leader (리더 없이 팔로워만. 학습한 모델로 움직일 때)
+           --no-guard  (충돌 방지 끔. 두 팔이 부딪혀도 막지 않는다)
             --no-ui (웹 화면 생략)  -y (확인 질문 생략)
             --no-monitor (모터 상태 기록을 켜지 않는다. 기록이 제어 주기에 주는 영향을 잴 때만)
 pose 옵션:  -y (확인 질문 생략)  --poses-file <컨테이너 안 경로> (시험용)
@@ -109,6 +110,24 @@ gpu_arch() {
     if [ -n "$cap" ] && [ "$cap" -ge 10 ]; then echo blackwell; else echo default; fi
 }
 
+apply_robot_patches() {   # applies patches/open_manipulator to the robot software once, then rebuilds what changed
+    local p built=""
+    for p in "$REPO"/patches/open_manipulator/*.patch; do
+        [ -e "$p" ] || continue
+        if git -C "$ROBOT_DIR" apply --reverse --check "$p" 2>/dev/null; then
+            continue   # already applied
+        fi
+        git -C "$ROBOT_DIR" apply "$p" || die "패치를 적용하지 못했습니다: $(basename "$p"). $ROBOT_DIR 의 변경을 확인하세요."
+        say "  패치 적용: $(basename "$p")"
+        built=1
+    done
+    if [ -n "$built" ] || ! rexec sh -c 'grep -q scales "$(ls /root/ros2_ws/install/om_joint_trajectory_command_broadcaster/lib/*.so)"' 2>/dev/null; then
+        docker exec "$ROBOT" bash -ic 'cd /root/ros2_ws && colcon build --packages-select om_joint_trajectory_command_broadcaster' \
+            >/dev/null 2>&1 || die "패치한 명령 브로드캐스터를 빌드하지 못했습니다."
+        say "  명령 브로드캐스터를 다시 빌드했습니다."
+    fi
+}
+
 cmd_setup() {
     say "[1/5] Docker와 Git"
     command -v git >/dev/null || die "Git이 없습니다: sudo apt install git"
@@ -131,6 +150,7 @@ cmd_setup() {
     say "[2/5] 로봇 소프트웨어"
     [ -d "$ROBOT_DIR" ] || git clone https://github.com/ROBOTIS-GIT/open_manipulator "$ROBOT_DIR" || die "받지 못했습니다."
     running "$ROBOT" || (cd "$ROBOT_DIR/docker" && ./container.sh start) || die "로봇 컨테이너를 시작하지 못했습니다."
+    apply_robot_patches
 
     say "[3/5] Cyclo Intelligence"
     local arch now
@@ -265,12 +285,13 @@ start_failed() {   # ends ./omx start when the launch log shows a failure
 }
 
 cmd_start() {
-    local ui=1 leader=1 monitor=1 sets=() arg
+    local ui=1 leader=1 monitor=1 guard=1 sets=() arg
     for arg in "$@"; do
         case "$arg" in
             --no-ui) ui=0 ;;
             --no-monitor) monitor=0 ;;
             --no-leader) leader=0 ;;
+            --no-guard) guard=0 ;;
             -y) ASSUME_YES=1 ;;
             -*) die "모르는 옵션: $arg" ;;
             *) sets+=("$arg") ;;
@@ -285,7 +306,11 @@ cmd_start() {
     local selected count_sets
     selected="$(echo "$names" | paste -sd, -)"
     count_sets="$(echo "$names" | wc -l)"
-    if [ "$count_sets" -gt 1 ]; then
+    if [ "$count_sets" -gt 1 ] && [ "$guard" = 0 ]; then
+        warn "충돌 방지: 꺼짐 (--no-guard). 두 팔이 서로 부딪혀도 아무것도 막지 않습니다."
+        warn "  ./omx pose 는 충돌 방지가 있어야 동작하므로 쓸 수 없습니다."
+        confirm "두 팔이 부딪힐 수 있는 자리에서는 손을 비상 정지(./omx stop)에 두세요."
+    elif [ "$count_sets" -gt 1 ]; then
         [ -f "$REPO/configs/guard.yaml" ] \
             || die "두 세트 이상을 켜려면 configs/guard.yaml 이 있어야 합니다. configs/guard.example.yaml 을 복사해 팔로워가 선 자리를 적으세요 (README의 '충돌 방지')."
         config guard-check $names || die "configs/guard.yaml 을 고친 뒤 다시 시작하세요 (README의 '충돌 방지')."
@@ -307,7 +332,7 @@ cmd_start() {
     fi
 
     local launch_args="sets:=$selected"
-    [ "$count_sets" -gt 1 ] && launch_args="$launch_args guard:=true"
+    [ "$count_sets" -gt 1 ] && launch_args="$launch_args guard:=$([ "$guard" = 1 ] && echo true || echo false)"
     [ "$leader" = 1 ] || launch_args="$launch_args leader:=false"
     if [ "$MOCK" = 1 ]; then
         launch_args="$launch_args use_mock_hardware:=true"
@@ -339,7 +364,7 @@ cmd_start() {
 
     say "팔"
     rexec rm -f "$LAUNCH_LOG"
-    rexec sh -c "printf 'MOCK=%s\nLEADER=%s\nSETS=%s\n' '$MOCK' '$leader' '$selected' > $RUN/start.env"
+    rexec sh -c "printf 'MOCK=%s\nLEADER=%s\nGUARD=%s\nSETS=%s\n' '$MOCK' '$leader' '$guard' '$selected' > $RUN/start.env"
     detached "$ROBOT" "$RUN/launch.pid" "$LAUNCH_LOG" \
         ros2 launch "$IN/launch/omx_dual_ai.launch.py" $launch_args
     trap 'say ""; abort_start "중단합니다." 130' INT
@@ -599,6 +624,7 @@ cmd_pose() {
     arms_up || die "팔이 꺼져 있습니다. ./omx start --no-leader 로 두 세트를 켠 뒤 실행하세요."
     env="$(rexec cat "$RUN/start.env" 2>/dev/null)"
     echo "$env" | grep -qx 'LEADER=1' && die "리더가 연결돼 있습니다. ./omx stop 뒤 ./omx start --no-leader 로 켜세요."
+    echo "$env" | grep -qx 'GUARD=0' && die "충돌 방지가 꺼져 있어(--no-guard) 자세 이동을 할 수 없습니다. ./omx stop 뒤 --no-guard 없이 켜세요."
     sync_repo
     local confirm=--confirm
     { echo "$env" | grep -qx 'MOCK=1' || [ "${ASSUME_YES:-0}" = 1 ]; } && confirm=""

@@ -17,6 +17,7 @@ import yaml
 
 BOARDS = '/dev/serial/by-id/usb-ROBOTIS_OpenRB-150_*'
 CAMERAS = '/dev/v4l/by-id/*-video-index0'
+CAMERA_PATHS = '/dev/v4l/by-path/*-video-index0'
 CAMERA_ROLES = (('top', '위에서 내려다보는 카메라'), ('side', '옆에서 비스듬히 보는 카메라'))
 LEADER_IDS = range(1, 7)
 FOLLOWER_IDS = range(11, 17)
@@ -137,14 +138,55 @@ def pair_sets(names, leaders, followers):
     return sets
 
 
+def camera_devices(by_id=None, by_path=None, realpath=os.path.realpath, model=None):
+    """One (link, label) per physical camera, in device order.
+
+    Cameras of the same model often share one by-id name (no serial number), so
+    udev keeps a single by-id link and the other cameras vanish from that list.
+    A camera whose model appears more than once is therefore named by its by-path
+    link (the USB port), which stays valid while it stays in the same port.
+    Other cameras keep their by-id link.
+    """
+    by_id = sorted(glob.glob(CAMERAS)) if by_id is None else by_id
+    by_path = sorted(glob.glob(CAMERA_PATHS)) if by_path is None else by_path
+    model = model or _camera_model
+    id_of = {realpath(link): link for link in by_id}
+    path_of = {}
+    for link in by_path:
+        if '-usbv2-' not in os.path.basename(link):  # the same port under a second name
+            path_of.setdefault(realpath(link), link)
+    devs = sorted(set(id_of) | set(path_of), key=lambda d: (len(d), d))
+    models = {d: model(d) for d in devs}
+    out = []
+    for dev in devs:
+        twin = sum(1 for m in models.values() if m == models[dev]) > 1
+        if dev in id_of and not twin:
+            out.append((id_of[dev], os.path.basename(id_of[dev])))
+        elif dev in path_of:
+            port = os.path.basename(path_of[dev]).split('-usb-')[-1].split(':1.0')[0]
+            out.append((path_of[dev], f'{models[dev]} (USB 포트 {port}, {os.path.basename(dev)})'))
+        else:
+            out.append((id_of[dev], os.path.basename(id_of[dev])))
+    return out
+
+
+def _camera_model(dev):
+    try:
+        with open(f'/sys/class/video4linux/{os.path.basename(dev)}/name', encoding='utf-8') as f:
+            return ' '.join(f.read().split())
+    except OSError:
+        return os.path.basename(dev)
+
+
 def choose_cameras():
-    devices = sorted(glob.glob(CAMERAS))
+    entries = camera_devices()
+    devices = [link for link, _ in entries]
     cameras = {}
     if not devices:
         return cameras
     print('\n카메라:')
-    for number, device in enumerate(devices, 1):
-        print(f'  {number}. {os.path.basename(device)}')
+    for number, (_, label) in enumerate(entries, 1):
+        print(f'  {number}. {label}')
     for name, role in CAMERA_ROLES:
         answer = input(f'{role}({name})의 번호 (지금 설정을 그대로 두려면 Enter): ').strip()
         if not answer:
@@ -163,6 +205,13 @@ def merge(old, sets, cameras):
     data_dir and each camera's settings carry over from the old file."""
     data = {'sets': {name: {'leader_port': leader, 'follower_port': follower}
                      for name, (leader, follower) in sets.items()}}
+    # leader_gripper_map is measured on the leader board, so it follows that board to its new set.
+    old_sets = old.get('sets') if isinstance(old.get('sets'), dict) else {}
+    map_of = {e.get('leader_port'): e['leader_gripper_map'] for e in old_sets.values()
+              if isinstance(e, dict) and 'leader_gripper_map' in e}
+    for entry in data['sets'].values():
+        if entry['leader_port'] in map_of:
+            entry['leader_gripper_map'] = map_of[entry['leader_port']]
     old_cameras = old.get('cameras') if isinstance(old.get('cameras'), dict) else {}
     merged = {}
     for name, _ in CAMERA_ROLES:
