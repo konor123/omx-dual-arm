@@ -33,6 +33,8 @@ usage() {
   joints [세트...] 팔이 꺼진 상태에서 네 팔의 관절 값과 공급 전압을 읽기만 해서 보여 준다
   monitor          모터 상태 기록을 지켜본다. 경보와 기록 끊김을 크게 알린다 (구동 중 터미널 앞에 띄워 둔다)
   pose <이름>      두 팔로워를 configs/poses.yaml 의 자세(start, end, wait)로 한 팔씩 옮긴다 (--no-leader --guard 로 켠 뒤)
+  cameras          팔 없이 Zenoh와 카메라만 켠다 (카메라 위치 맞추기). 끌 때는 ./omx stop
+  panel            브라우저 조작판을 연다: 켜기·끄기·자세, 실시간 카메라와 관절, 학습 (ui/README.md)
 
 start 옵션: --no-leader (리더 없이 팔로워만. 학습한 모델로 움직일 때)
            --guard     (두 세트일 때 충돌 방지를 켠다. configs/guard.yaml 필요. 기본은 꺼짐이고 ./omx pose 는 켰을 때만 된다)
@@ -232,7 +234,16 @@ start_zenoh() {
 }
 
 start_cameras() {   # starts every camera in configs/sets.yaml with its settings; ends ./omx start on a problem
-    local name device list
+    local name device list i
+    if [ "$(count "$ROBOT" '^usb_cam_node_ex')" -gt 0 ]; then
+        say "  켜져 있던 카메라를 끄고 다시 켭니다."
+        stop_cameras
+        for i in $(seq 1 10); do
+            [ "$(count "$ROBOT" '^usb_cam_node_ex')" -gt 0 ] || break
+            sleep 1
+        done
+        [ "$(count "$ROBOT" '^usb_cam_node_ex')" -gt 0 ] && die "켜져 있던 카메라가 꺼지지 않았습니다. ./omx stop 뒤에 다시 실행하세요. 팔은 켜지 않았습니다."
+    fi
     list="$(rexec python3 "$IN/scripts/camera.py" list)" \
         || die "configs/sets.yaml 의 카메라 설정을 읽지 못했습니다. 팔은 켜지 않았습니다."
     while read -r name device; do
@@ -513,6 +524,30 @@ cmd_monitor() {
     fi
 }
 
+# ---------------------------------------------------------------- cameras, panel
+
+cmd_cameras() {
+    need_robot
+    [ "$MOCK" = 1 ] && die "가상 하드웨어에는 카메라가 없습니다."
+    arms_up && die "팔이 켜져 있어 카메라도 이미 켜져 있습니다."
+    sync_repo
+    say "Zenoh"
+    start_zenoh
+    say "카메라"
+    start_cameras
+    say "카메라를 켰습니다. 영상은 ./omx panel 에서 봅니다. 팔을 켤 때는 그대로 ./omx start (카메라를 다시 켭니다), 끌 때는 ./omx stop"
+}
+
+cmd_panel() {
+    command -v python3 >/dev/null || die "python3 가 없습니다."
+    python3 -c 'import yaml' 2>/dev/null || die "PyYAML 이 없습니다: sudo apt install python3-yaml"
+    local url="http://localhost:${OMX_PANEL_PORT:-7090}"
+    if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && command -v xdg-open >/dev/null; then
+        (sleep 1; xdg-open "$url" >/dev/null 2>&1) &
+    fi
+    exec python3 "$REPO/ui/server.py" "$@"
+}
+
 # ---------------------------------------------------------------- ui
 
 cmd_ui() {
@@ -680,6 +715,8 @@ cmd_stop() {
     fi
     if running "$ROBOT"; then
         rexec pkill -INT -f 'scripts/pose\.py' 2>/dev/null
+        # The panel's read-only ROS view (scripts/ui_bridge.py); the panel starts it again with Zenoh.
+        rexec sh -c "pkill -INT -f '$RUN/ui_bridge[.]py'; rm -f $RUN/ui_bridge.pid $RUN/ui_bridge.key" 2>/dev/null
         stop_pid "$ROBOT" "$RUN/monitor.pid"
         stop_cameras
         stop_pid "$ROBOT" "$RUN/launch.pid"
@@ -745,6 +782,8 @@ main() {
         joints) shift; cmd_joints "$@" ;;
         monitor) shift; cmd_monitor "$@" ;;
         pose)   shift; cmd_pose "$@" ;;
+        cameras) shift; cmd_cameras "$@" ;;
+        panel)  shift; cmd_panel "$@" ;;
         ""|help|-h|--help) usage ;;
         *) warn "모르는 명령: $1"; usage; return 1 ;;
     esac

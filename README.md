@@ -200,6 +200,14 @@ poses:
   wait: ...
 ```
 
+## 조작판
+
+```bash
+./omx panel
+```
+
+`http://localhost:7090`에서 켜기·끄기·자세 이동을 버튼으로 하고, 카메라 영상, 팔로워·리더 관절 값, 충돌 방지 간격, 모터 상태를 실시간으로 본다. 학습 탭에서는 `learning/`의 학습, 오프라인 평가, Cyclo 내보내기를 Cyclo LeRobot 이미지로 실행하고 진행률과 손실 곡선을 본다. 버튼은 `./omx`를 그대로 실행한다. 녹화와 추론은 Cyclo 웹 화면에서 한다. 자세한 내용은 [ui/README.md](ui/README.md).
+
 ## 명령
 
 | 명령 | 하는 일 |
@@ -214,6 +222,8 @@ poses:
 | `./omx monitor` | 모터 상태 기록을 지켜본다. 주기마다 한 줄을 보이고 경보와 기록 끊김을 크게 알린다 |
 | `./omx joints [세트...]` | 팔이 꺼진 상태에서 네 팔의 관절 값, 1번 관절 판정, 공급 전압을 읽기만 해서 보여 준다. `--once`는 한 번만 읽는다 |
 | `./omx pose <이름>` | 두 팔로워를 `configs/poses.yaml`의 자세로 한 팔씩 옮긴다. `--no-leader --guard`로 켠 뒤 쓴다 |
+| `./omx cameras` | 팔 없이 Zenoh와 카메라만 켠다. 카메라 위치를 맞출 때 쓰고, 그 뒤 `./omx start`는 카메라를 다시 켠다 |
+| `./omx panel` | 브라우저 조작판(`http://localhost:7090`)을 연다 ([ui/README.md](ui/README.md)) |
 
 웹 화면 주소는 `http://localhost:7080`이다.
 
