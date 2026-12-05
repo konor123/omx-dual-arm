@@ -21,7 +21,7 @@ from dataclasses import asdict
 import numpy as np
 
 from .env import Cameras, TowelSim
-from dual_arm import CAMERAS, DUAL_JOINTS, ROBOT_TYPE  # noqa: E402
+from dual_arm import DUAL_JOINTS, ROBOT_TYPE  # noqa: E402
 
 def features(cameras: dict) -> dict:
     """cameras: {name: CameraSpec} (sim/cameras.yaml)."""
@@ -29,7 +29,7 @@ def features(cameras: dict) -> dict:
         'observation.state': {'dtype': 'float32', 'shape': (12,), 'names': list(DUAL_JOINTS)},
         'action': {'dtype': 'float32', 'shape': (12,), 'names': list(DUAL_JOINTS)},
     }
-    for cam in CAMERAS:
+    for cam in cameras:
         f[f'observation.images.{cam}'] = {'dtype': 'video', 'shape': (cameras[cam].height, cameras[cam].width, 3),
                                           'names': ['height', 'width', 'channels']}
     return f
@@ -47,6 +47,9 @@ def open_dataset(root: str, cfg, repo_id: str = 'local/omx_dual_sim'):
     if os.path.isfile(os.path.join(root, 'meta', 'info.json')):
         ds = LeRobotDataset.resume(repo_id, root=root)
         have = ds.meta.features
+        if sorted(k for k in have if k.startswith('observation.images.')) != sorted(
+                k for k in want if k.startswith('observation.images.')):
+            raise ValueError(f'{root}: the dataset has other cameras than the camera file')
         for k, v in want.items():
             if k.startswith('observation.images.') and tuple(have[k]['shape']) != tuple(v['shape']):
                 raise ValueError(f'{root}: {k} is {tuple(have[k]["shape"])}, the camera file gives {v["shape"]}')
@@ -90,7 +93,7 @@ class EpisodeRecorder:
             'action': np.asarray(self.sim.last_command, np.float32),
             'task': self.task,
         }
-        for cam in CAMERAS:
+        for cam in self.sim.cfg.cameras:
             frame[f'observation.images.{cam}'] = self.cams.grab(cam)
         self.ds.add_frame(frame)
         self.frames += 1

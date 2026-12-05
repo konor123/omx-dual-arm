@@ -59,3 +59,34 @@ def test_sizes_and_fps_reach_the_scene_images_and_dataset(tmp_path):
     mid = cams.grab('top')[50:70, 70:90].reshape(-1, 3).mean(0)
     cams.close()
     assert min(mid[0], mid[1]) > mid[2] + 50     # yellow, not the green mat
+
+
+def test_camera_names_and_count_come_from_the_file(tmp_path):
+    import yaml
+    p = tmp_path / 'two_top.yaml'
+    p.write_text(yaml.safe_dump({'fps': 30, 'cameras': {
+        'top_left': {'pos_mm': [-150, 250, 750], 'look_at_mm': [-75, 250, 0], 'width': 160, 'height': 120},
+        'top_right': {'pos_mm': [150, 250, 750], 'look_at_mm': [75, 250, 0], 'width': 160, 'height': 120},
+        'wrist': {'pos_mm': [0, 0, 300], 'pitch_deg': 60, 'yaw_deg': 90, 'width': 80, 'height': 60},
+    }}, sort_keys=False))
+    cfg = SceneConfig(cameras_file=str(p), mesh_dir=None)
+    assert list(cfg.cameras) == ['top_left', 'top_right', 'wrist']
+    f = features(cfg.cameras)
+    assert [k for k in f if k.startswith('observation.images.')] == [
+        'observation.images.top_left', 'observation.images.top_right', 'observation.images.wrist']
+    sim = TowelSim(cfg)
+    cams = Cameras(sim)
+    assert cams.grab('wrist').shape == (60, 80, 3) and cams.grab('top_right').shape == (120, 160, 3)
+    cams.close()
+    from omx_sim.rollout import run_trial
+    got = []
+    run_trial(sim, lambda t, s: None, 0.1, cams=Cameras(sim), on_frame=lambda s, im: got.append(list(im)))
+    assert got[0] == ['top_left', 'top_right', 'wrist'] and len(got) == 3     # 30 fps for 0.1 s
+
+
+def test_bad_camera_name_is_refused(tmp_path):
+    import yaml
+    p = tmp_path / 'bad.yaml'
+    p.write_text(yaml.safe_dump({'fps': 15, 'cameras': {'Top-Left': {'pos_mm': [0, 0, 700]}}}))
+    with pytest.raises(ValueError):
+        load_cameras(str(p))

@@ -91,7 +91,8 @@ def find_mesh_dir() -> str | None:
     return None
 
 
-CAMERA_NAMES = ('top', 'side')   # dual_arm.CAMERAS, SPEC-300 image order
+CAMERA_NAMES = ('top', 'side')   # dual_arm.CAMERAS: the names the real omx_dual pipeline expects
+NAME_RE = r'^[a-z][a-z0-9_]*$'
 
 
 def default_cameras_file() -> str:
@@ -129,9 +130,15 @@ def load_cameras(path: str | None = None):
     fps = doc.get('fps')
     if not isinstance(fps, (int, float)) or fps <= 0:
         raise ValueError(f'{path}: fps must be a positive number')
+    import re
+    entries = doc.get('cameras') or {}
+    if not isinstance(entries, dict) or not entries:
+        raise ValueError(f'{path}: cameras needs at least one camera')
     cams = {}
-    for name in CAMERA_NAMES:
-        e = dict((doc.get('cameras') or {}).get(name) or {})
+    for name, e in entries.items():   # file order = image order in the dataset and the policy
+        if not isinstance(name, str) or not re.match(NAME_RE, name):
+            raise ValueError(f'{path}: camera name {name!r}: lower-case letters, digits and _ only')
+        e = dict(e or {})
         if 'pos_mm' not in e:
             raise ValueError(f'{path}: cameras.{name}.pos_mm is missing')
         pos = np.array(e['pos_mm'], float)

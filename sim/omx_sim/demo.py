@@ -49,18 +49,19 @@ def _worker(args):
                                 pitch=float(rng.uniform(52, 58)), jitter_mm=2.0)
     except ValueError as e:
         return seed, place, {'half_fold': 'fail', 'fail_reason': str(e)}, None
-    states, actions, tops, sides = [], [], [], []
+    states, actions = [], []
+    images_by_cam = {n: [] for n in cfg.cameras}
 
     def on_frame(s, images):
         states.append(s.follower_q().astype(np.float32))
         actions.append(np.asarray(s.last_command, np.float32))
-        tops.append(images['top'])
-        sides.append(images['side'])
+        for n, img in images.items():
+            images_by_cam[n].append(img)
 
     result = run_trial(sim, lambda t, s: expert(t), expert.duration + 0.4, cams=cams,
                        on_frame=on_frame)
     frames = {'state': np.array(states), 'action': np.array(actions),
-              'top': np.array(tops), 'side': np.array(sides)}
+              'images': {n: np.array(v) for n, v in images_by_cam.items()}}
     return seed, place, result, frames
 
 
@@ -107,8 +108,8 @@ def main(argv=None):
                 n = len(frames['state'])
                 for i in range(n):
                     ds.add_frame({'observation.state': frames['state'][i], 'action': frames['action'][i],
-                                  'observation.images.top': frames['top'][i],
-                                  'observation.images.side': frames['side'][i], 'task': TASK})
+                                  **{f'observation.images.{n}': v[i] for n, v in frames['images'].items()},
+                                  'task': TASK})
                 index = ds.meta.total_episodes
                 ds.save_episode()
                 log.write(json.dumps({'episode_index': index, 'seed': seed, 'placement': asdict(place),

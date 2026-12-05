@@ -85,7 +85,12 @@ class PolicyRunner:
         self.pre, self.post = make_pre_post_processors(self.policy.config, pretrained_path=path)
 
     def check_cameras(self, cameras):
-        """Refuse a camera file whose image sizes differ from the ones the policy was trained on."""
+        """Refuse a camera file whose names or image sizes differ from the ones the policy was trained on."""
+        trained = [k[len('observation.images.'):] for k in self.policy.config.input_features
+                   if k.startswith('observation.images.')]
+        if sorted(trained) != sorted(cameras):
+            raise SystemExit(f'카메라 구성이 다릅니다: 정책 {trained}, 카메라 설정 {list(cameras)}. '
+                             '카메라 설정을 학습 때와 같게 하거나 다시 녹화·학습하세요.')
         for name, cam in cameras.items():
             ft = self.policy.config.input_features.get(f'observation.images.{name}')
             if ft is None:
@@ -169,7 +174,7 @@ def main(argv=None):
 
             def on_frame(s, images):
                 if i < a.videos:
-                    frames.append(side_by_side(images['top'], images['side']))
+                    frames.append(side_by_side(*images.values()))
                 gate.offer(runner(s.follower_q(), images, TASK))
 
             def leader_fn(t, s):
@@ -191,7 +196,7 @@ def main(argv=None):
 
             def on_frame(s, images):
                 if i < a.videos:
-                    frames.append(side_by_side(images['top'], images['side']))
+                    frames.append(side_by_side(*images.values()))
 
             if ex is not None:
                 result = run_trial(sim, lambda t, s: ex(t), TRIAL_S, cams=cams, on_frame=on_frame)
@@ -228,9 +233,9 @@ def main(argv=None):
     return 0
 
 
-def side_by_side(a, b):
-    h = max(a.shape[0], b.shape[0])
-    pad = [np.pad(x, ((0, h - x.shape[0]), (0, 0), (0, 0))) for x in (a, b)]
+def side_by_side(*imgs):
+    h = max(x.shape[0] for x in imgs)
+    pad = [np.pad(x, ((0, h - x.shape[0]), (0, 0), (0, 0))) for x in imgs]
     return np.concatenate(pad, axis=1)
 
 

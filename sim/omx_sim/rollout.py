@@ -64,7 +64,7 @@ def run_trial(sim: TowelSim, leader_fn, duration: float, fps: float | None = Non
     fps = fps or sim.cfg.fps
     t_wall = time.time()
     frames = 0
-    next_frame = 0.0
+    next_frame = sim.now      # reset() settles the towel first, so the clock does not start at 0
     lt = sim.leader_q() if (through_leader and sim.cfg.leaders) else None
     phase = 0          # 0: not yet open, 1: opened, 2: closed after opening (grasped)
     judged = None
@@ -76,7 +76,7 @@ def run_trial(sim: TowelSim, leader_fn, duration: float, fps: float | None = Non
     for _ in range(ticks):
         t = sim.now
         if t + 1e-9 >= next_frame:
-            images = {n: cams.grab(n) for n in ('top', 'side')} if cams is not None else None
+            images = {n: cams.grab(n) for n in sim.cfg.cameras} if cams is not None else None
             if on_frame is not None:
                 on_frame(sim, images)
             frames += 1
