@@ -3,7 +3,7 @@
 
 Runs on the PC the arms are connected to, with the Python standard library and PyYAML.
 
-    ./omx panel                  # http://127.0.0.1:7090
+    ./omx panel                  # http://127.0.0.1:7095
     OMX_PANEL_HOST=0.0.0.0 ./omx panel
 
 Robot commands go through ./omx exactly as in a terminal; the confirmations the
@@ -46,7 +46,7 @@ WORKSPACE = CYCLO_DIR / 'docker' / 'workspace'
 CYCLO_URL = f'http://localhost:{os.environ.get("CYCLO_UI_PORT", "7080")}'
 MOCK = os.environ.get('OMX_MOCK', '0') == '1'
 HOST = os.environ.get('OMX_PANEL_HOST', '127.0.0.1')
-PORT = int(os.environ.get('OMX_PANEL_PORT', '7090'))
+PORT = int(os.environ.get('OMX_PANEL_PORT', '7095'))
 BRIDGE_PORT = int(os.environ.get('OMX_PANEL_BRIDGE_PORT', '7091'))
 BRIDGE_URL = f'http://127.0.0.1:{BRIDGE_PORT}'
 RUN = '/tmp/omx'

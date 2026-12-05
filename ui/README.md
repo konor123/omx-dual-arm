@@ -6,7 +6,7 @@
 ./omx panel
 ```
 
-`http://localhost:7090`이 열린다. 데스크톱이 없으면 주소를 직접 연다. 터미널에서 Ctrl + C로 조작판을 꺼도 켜 둔 팔과 학습 작업은 그대로다.
+`http://localhost:7095`이 열린다. 데스크톱이 없으면 주소를 직접 연다. 터미널에서 Ctrl + C로 조작판을 꺼도 켜 둔 팔과 학습 작업은 그대로다.
 
 녹화와 모델 실행(추론)은 지금처럼 Cyclo 웹 화면에서 한다. 조작판 위쪽의 **녹화·추론 (Cyclo)** 링크로 연다.
 
@@ -57,12 +57,12 @@
 
 | 환경 변수 | 기본 | 뜻 |
 |---|---|---|
-| `OMX_PANEL_PORT` | 7090 | 조작판 포트 |
+| `OMX_PANEL_PORT` | 7095 | 조작판 포트. 7090은 Cyclo 웹 화면의 rosbridge가 쓰므로 피한다(Cyclo는 7080, 7082, 7085, 7090, 7100을 쓴다) |
 | `OMX_PANEL_HOST` | 127.0.0.1 | 다른 PC에서 열려면 `0.0.0.0`. 그 주소에 닿는 누구나 팔을 켜고 끌 수 있다 |
 | `OMX_PANEL_BRIDGE_PORT` | 7091 | 로봇 컨테이너 안 화면 중계 포트 |
 | `OMX_LEARN_IMAGE` | `robotis/lerobot-zenoh:1.4.2-amd64` | 학습 이미지 |
 
-다른 PC에서 볼 때는 `OMX_PANEL_HOST`를 바꾸기보다 SSH 터널을 쓴다: `ssh -L 7090:localhost:7090 <팔이 연결된 PC>`.
+다른 PC에서 볼 때는 `OMX_PANEL_HOST`를 바꾸기보다 SSH 터널을 쓴다: `ssh -L 7095:localhost:7095 <팔이 연결된 PC>`.
 
 ## 구조
 

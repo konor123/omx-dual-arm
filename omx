@@ -541,7 +541,7 @@ cmd_cameras() {
 cmd_panel() {
     command -v python3 >/dev/null || die "python3 가 없습니다."
     python3 -c 'import yaml' 2>/dev/null || die "PyYAML 이 없습니다: sudo apt install python3-yaml"
-    local url="http://localhost:${OMX_PANEL_PORT:-7090}"
+    local url="http://localhost:${OMX_PANEL_PORT:-7095}"
     if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && command -v xdg-open >/dev/null; then
         (sleep 1; xdg-open "$url" >/dev/null 2>&1) &
     fi
