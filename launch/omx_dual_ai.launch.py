@@ -23,8 +23,18 @@ itself (all followers, before every start pose), before a leader is connected
 are reported ready. With the guard, each point also waits until the guard
 reports valid joint states from every follower.
 
+The start pose has start_pose_timeout seconds to finish. The upstream
+joint_trajectory_executor never sends its next step when the arm already sits
+within its tolerance of a step target as that step's goal goes out (the late
+goal response takes the place of the finished goal). Past the time limit the
+start pose counts as not finished: the follower stays powered and the leader
+is not started.
+
 mock_initial (mock hardware only) sets the joint positions a mock arm starts
 from, for tests: "left/follower/joint1=1.75,right/leader/joint1=-1.75".
+Mock followers start with gripper_joint_1 at MOCK_FOLLOWER_GRIPPER unless
+mock_initial sets it, away from the start pose targets (all 0) for the reason
+above.
 
 With exactly the sets left and right, the joint name relay (scripts/dual_relay.py)
 publishes both followers' joint states under per-arm names for the omx_dual
@@ -65,6 +75,8 @@ BASE_JOINT = 'joint1'
 ARM_JOINTS = ['joint1', 'joint2', 'joint3', 'joint4', 'joint5']
 ALL_JOINTS = ARM_JOINTS + ['gripper_joint_1']
 STATE_WAIT = 30.0     # s the joint1 checks wait for joint states and the guard
+TIMEOUT_EXIT = (124, 137)       # timeout(1): limit reached; child killed after the grace time
+MOCK_FOLLOWER_GRIPPER = 0.3     # rad, mock followers' gripper_joint_1 unless mock_initial sets it
 # Check points, as in omx_collision_guard.joint1
 BEFORE_START_POSE, BEFORE_LEADER, BEFORE_READY = 1, 2, 3
 
@@ -331,6 +343,7 @@ def one_set(name, ports, use_mock, options, sequence):
         executable='joint_trajectory_executor',
         namespace=follower_ns,
         parameters=[start_params],
+        prefix=f'timeout --signal=INT --kill-after=5 {options["start_pose_timeout"]:g}',
         output='screen',
     )
     start_check = None
@@ -445,6 +458,11 @@ def one_set(name, ports, use_mock, options, sequence):
         ]
 
     def after_start_pose(event, context):
+        if event.returncode in TIMEOUT_EXIT:
+            return [LogInfo(msg=(
+                f'[{name}] start pose did not finish within {options["start_pose_timeout"]:g} s. '
+                'Leader not started.'
+            ))] + sequence.finished(name, False)
         if event.returncode != 0:
             return [LogInfo(msg=(
                 f'[{name}] start pose did not finish. Leader not started.'
@@ -519,6 +537,7 @@ def launch_setup(context):
         'move_base': LaunchConfiguration('move_base').perform(context).lower() == 'true',
         'connect_max_diff': float(LaunchConfiguration('connect_max_diff').perform(context)),
         'connect_timeout': float(LaunchConfiguration('connect_timeout').perform(context)),
+        'start_pose_timeout': float(LaunchConfiguration('start_pose_timeout').perform(context)),
         'set_names': list(sets),
         'guard_file': LaunchConfiguration('guard_file').perform(context),
     }
@@ -535,6 +554,12 @@ def launch_setup(context):
     if initial and not use_mock:
         raise RuntimeError('mock_initial is taken only with mock hardware.')
     options['mock_initial'] = parse_mock_initial(initial, list(sets))
+    if use_mock:
+        for name in sets:
+            options['mock_initial'].setdefault((name, 'follower'), {}).setdefault(
+                'gripper_joint_1', MOCK_FOLLOWER_GRIPPER)
+    if not (math.isfinite(options['start_pose_timeout']) and options['start_pose_timeout'] > 0):
+        raise RuntimeError('start_pose_timeout must be a positive number of seconds.')
     if not use_mock:
         check_devices(sets, leader)
 
@@ -671,6 +696,13 @@ def generate_launch_description():
             'connect_timeout',
             default_value='600',
             description='Seconds to wait for the leader to match the follower.',
+        ),
+        DeclareLaunchArgument(
+            'start_pose_timeout',
+            default_value='30',
+            description=(
+                'Seconds the start pose of one follower may take. Past it the start pose '
+                'counts as not finished and the leader is not started.'),
         ),
         DeclareLaunchArgument(
             'guard',

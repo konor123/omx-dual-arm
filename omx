@@ -98,6 +98,17 @@ confirm() {
 
 # ---------------------------------------------------------------- setup
 
+# GPU_ARCH for the Cyclo images. Blackwell cards (compute capability 10 and up, such as the
+# RTX 50 series) need blackwell: the default model image's PyTorch has no kernels for them.
+# The Cyclo container keeps the value it was created with and passes it to the model image
+# builds started from the web screen. A GPU_ARCH already set in the shell wins.
+gpu_arch() {
+    [ -n "${GPU_ARCH:-}" ] && { echo "$GPU_ARCH"; return; }
+    local cap
+    cap="$(nvidia-smi --query-gpu=compute_cap --format=csv,noheader 2>/dev/null | head -n 1 | cut -d. -f1 | tr -dc '0-9')"
+    if [ -n "$cap" ] && [ "$cap" -ge 10 ]; then echo blackwell; else echo default; fi
+}
+
 cmd_setup() {
     say "[1/5] Docker와 Git"
     command -v git >/dev/null || die "Git이 없습니다: sudo apt install git"
@@ -122,6 +133,9 @@ cmd_setup() {
     running "$ROBOT" || (cd "$ROBOT_DIR/docker" && ./container.sh start) || die "로봇 컨테이너를 시작하지 못했습니다."
 
     say "[3/5] Cyclo Intelligence"
+    local arch now
+    arch="$(gpu_arch)"
+    [ "$arch" = default ] || say "  GPU_ARCH=$arch 로 Cyclo를 시작합니다."
     if [ ! -d "$CYCLO_DIR" ]; then
         command -v curl >/dev/null || die "curl이 없습니다: sudo apt install curl"
         curl -fsSL https://raw.githubusercontent.com/ROBOTIS-GIT/cyclo_intelligence/main/install.sh | bash \
@@ -129,7 +143,12 @@ cmd_setup() {
     fi
     (cd "$CYCLO_DIR" && git submodule update --init -- \
         cyclo_brain/sdk/zenoh_ros2_sdk cyclo_brain/policy/lerobot/lerobot) || die "모델 소스를 받지 못했습니다."
-    running "$CYCLO" || (cd "$CYCLO_DIR" && ./docker/container.sh start) || die "Cyclo 컨테이너를 시작하지 못했습니다."
+    running "$CYCLO" || (cd "$CYCLO_DIR" && GPU_ARCH="$arch" ./docker/container.sh start) || die "Cyclo 컨테이너를 시작하지 못했습니다."
+    now="$(cexec printenv GPU_ARCH 2>/dev/null)"
+    if [ "${now:-default}" != "$arch" ]; then
+        warn "  Cyclo 컨테이너의 GPU_ARCH가 ${now:-default}입니다. 이 PC에는 $arch 가 맞습니다. 웹 화면에서 모델 이미지를 빌드하기 전에"
+        warn "  팔과 웹 화면을 끄고(./omx stop) 다음으로 컨테이너를 다시 만드세요: cd $CYCLO_DIR && GPU_ARCH=$arch ./docker/container.sh start"
+    fi
 
     say "[4/5] 설정 확인"
     running "$ROBOT" || die "로봇 컨테이너가 실행 중이 아닙니다."
@@ -140,6 +159,10 @@ cmd_setup() {
     say "[5/5] 그래픽 카드"
     if docker info 2>/dev/null | grep -i runtimes | grep -q nvidia; then
         say "  NVIDIA 런타임이 있습니다."
+        if [ "$arch" != default ]; then
+            say "  학습 모델 이미지를 터미널에서 빌드할 때도 같은 값을 줍니다(이미지 이름이 같아 빠뜨려도 알리지 않습니다):"
+            say "  cd $CYCLO_DIR && GPU_ARCH=$arch ./docker/container.sh build-policy lerobot"
+        fi
     else
         say "  NVIDIA 런타임이 없습니다. 녹화는 되지만 학습과 추론을 하려면 공식 Training 문서 1번을 따르세요:"
         say "  https://docs.robotis.com/docs/systems/omx/imitation_learning/model_training"
