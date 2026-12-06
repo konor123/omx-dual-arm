@@ -7,6 +7,7 @@ collision guard, as on the real table.
 
     sim/run.sh view                  # macOS: runs under mjpython
     sim/run.sh view --record ep      # also write each episode to a LeRobot dataset (see record.py)
+    sim/run.sh view --snapshot out   # no window: save every camera's frames as PNG (see snapshot.py)
 """
 from __future__ import annotations
 
@@ -124,20 +125,28 @@ def control_window(targets, command, status, guard_file):  # pragma: no cover - 
 
 
 def main(argv=None):  # pragma: no cover - GUI
-    import mujoco
-    import mujoco.viewer
-
-    from .env import CONTROL_HZ, TowelSim
-
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--guard-file', default=default_guard_file())
     ap.add_argument('--no-guard', action='store_true', help='충돌 방지 없이 (시험용)')
     ap.add_argument('--record', metavar='DATASET_DIR', help='녹화 버튼으로 이 LeRobot 데이터셋에 에피소드를 더한다')
     ap.add_argument('--task', default='Fold the towel in half (T1)')
     ap.add_argument('--cameras', default=None, help='카메라 설정 파일 (기본 sim/cameras.yaml)')
+    ap.add_argument('--snapshot', metavar='DIR',
+                    help='창 없이 카메라마다 프레임을 PNG로 저장하고 끝낸다 (스크립트 반 접기의 시작·들기·놓기)')
     a = ap.parse_args(argv)
 
     cfg = SceneConfig(guard_file=a.guard_file, **({'cameras_file': os.path.abspath(a.cameras)} if a.cameras else {}))
+    if a.snapshot:
+        from .snapshot import snapshot
+        for p in snapshot(cfg, a.snapshot):
+            print(p)
+        return 0
+
+    import mujoco
+    import mujoco.viewer
+
+    from .env import CONTROL_HZ, TowelSim
+
     sim = TowelSim(cfg, guard=not a.no_guard)
     m, d = sim.model, sim.data
 
