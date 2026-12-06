@@ -96,7 +96,8 @@ class Camera:
         args = ['--ros-args']
         if base_params and os.path.isfile(base_params):
             args += ['--params-file', base_params]
-        args += ['-p', f'video_device:={self.device}', '-p', f'camera_name:={self.name}',
+        # by-id/by-path links are relative (../../videoN); usb_cam resolves them wrongly, so pass the real device.
+        args += ['-p', f'video_device:={os.path.realpath(self.device)}', '-p', f'camera_name:={self.name}',
                 '-p', f'frame_id:={self.name}',
                 '-r', f'image_raw:=/{self.name}/image_raw',
                 '-r', f'image_raw/compressed:=/{self.name}/image_raw/compressed',

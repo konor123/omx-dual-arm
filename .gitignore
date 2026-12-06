@@ -1,6 +1,7 @@
 configs/sets.yaml
 configs/guard.yaml
 __pycache__/
+configs/floor.yaml
 # Simulation (sim/README.md): environment, downloaded meshes and large outputs
 sim/.venv/
 sim/assets/

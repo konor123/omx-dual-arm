@@ -14,8 +14,8 @@ With leader:=false only the followers start, as upstream omx_f_follower_ai.launc
 
 With two or more sets the collision guard (omx_collision_guard) sits between
 /<set>/leader/joint_trajectory and each follower, and checks every start pose
-path before it runs. It needs configs/guard.yaml. guard:=false and guard:=auto
-are taken only with mock hardware.
+path before it runs. It needs configs/guard.yaml. guard:=false turns it off
+(./omx start passes false unless --guard); guard:=auto is taken only with mock hardware.
 
 joint1 of the arms is checked at three points: before any follower moves by
 itself (all followers, before every start pose), before a leader is connected
@@ -23,8 +23,27 @@ itself (all followers, before every start pose), before a leader is connected
 are reported ready. With the guard, each point also waits until the guard
 reports valid joint states from every follower.
 
+The start pose has start_pose_timeout seconds to finish. The upstream
+joint_trajectory_executor never sends its next step when the arm already sits
+within its tolerance of a step target as that step's goal goes out (the late
+goal response takes the place of the finished goal). Past the time limit the
+start pose counts as not finished: the follower stays powered and the leader
+is not started.
+
 mock_initial (mock hardware only) sets the joint positions a mock arm starts
 from, for tests: "left/follower/joint1=1.75,right/leader/joint1=-1.75".
+Mock followers start with gripper_joint_1 at MOCK_FOLLOWER_GRIPPER unless
+mock_initial sets it, away from the start pose targets (all 0) for the reason
+above.
+
+The floor guard (omx_floor_guard) keeps every follower command above the
+floor, for one set or several: a commanded pose whose lowest point is below
+floor + margin (3 mm unless configs/floor.yaml says otherwise) is lifted
+straight up, so a gripper on the table slides along it instead of pressing
+into it. It reads /<set>/leader/joint_trajectory and passes on to the
+collision guard (/<set>/floor_guard/joint_trajectory) when that runs, else to
+the follower's arm_controller. floor_guard:=false turns it off (./omx start
+--no-floor).
 
 With exactly the sets left and right, the joint name relay (scripts/dual_relay.py)
 publishes both followers' joint states under per-arm names for the omx_dual
@@ -36,6 +55,7 @@ import math
 import os
 import re
 import sys
+import tempfile
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
@@ -61,12 +81,64 @@ DUAL_RELAY = os.path.join(REPO_ROOT, 'scripts', 'dual_relay.py')
 DUAL_SETS = ('left', 'right')
 GUARD_PACKAGE = os.path.join(REPO_ROOT, 'omx_collision_guard')
 DEFAULT_GUARD_FILE = os.path.join(REPO_ROOT, 'configs', 'guard.yaml')
+FLOOR_PACKAGE = os.path.join(REPO_ROOT, 'omx_floor_guard')
+DEFAULT_FLOOR_FILE = os.path.join(REPO_ROOT, 'configs', 'floor.yaml')
+FLOOR_OUTPUT = '/{set}/floor_guard/joint_trajectory'
 BASE_JOINT = 'joint1'
 ARM_JOINTS = ['joint1', 'joint2', 'joint3', 'joint4', 'joint5']
 ALL_JOINTS = ARM_JOINTS + ['gripper_joint_1']
 STATE_WAIT = 30.0     # s the joint1 checks wait for joint states and the guard
+TIMEOUT_EXIT = (124, 137)       # timeout(1): limit reached; child killed after the grace time
+MOCK_FOLLOWER_GRIPPER = 0.3     # rad, mock followers' gripper_joint_1 unless mock_initial sets it
 # Check points, as in omx_collision_guard.joint1
 BEFORE_START_POSE, BEFORE_LEADER, BEFORE_READY = 1, 2, 3
+
+
+sys.path.insert(0, os.path.join(REPO_ROOT, 'scripts'))
+import gripper_map  # noqa: E402
+
+
+def gripper_scale_offset(sets_file, name, entry, reversed_=True):
+    """(scale, offset) from the set's leader_gripper_map, or None (scripts/gripper_map.py)."""
+    try:
+        return gripper_map.scale_offset(entry, reversed_)
+    except ValueError as error:
+        raise RuntimeError(f'{sets_file}: set "{name}": {error}') from None
+
+
+def leader_gripper_reversed(bringup_config):
+    """Whether upstream reverses the leader gripper before it is sent (reverse_joints)."""
+    path = os.path.join(bringup_config, 'omx_l_leader_ai', 'hardware_controller_manager.yaml')
+    with open(path, encoding='utf-8') as f:
+        for doc in yaml.safe_load_all(f):
+            params = ((doc or {}).get('/**', {}).get('joint_trajectory_command_broadcaster', {})
+                      .get('ros__parameters', {}))
+            if 'reverse_joints' in params:
+                return 'gripper_joint_1' in params['reverse_joints']
+    return False
+
+
+def broadcaster_has_scales():
+    """True when the installed command broadcaster knows the scales parameter (the patch)."""
+    from ament_index_python.packages import get_package_prefix
+    lib = os.path.join(get_package_prefix('om_joint_trajectory_command_broadcaster'),
+                       'lib', 'libjoint_trajectory_command_broadcaster.so')
+    try:
+        with open(lib, 'rb') as f:
+            return b'scales' in f.read()
+    except OSError:
+        return False
+
+
+def leader_map_file(scale, offset):
+    """Parameter file setting the leader command broadcaster gripper scale and offset."""
+    n = len(ALL_JOINTS) - 1
+    data = {'/**': {'joint_trajectory_command_broadcaster': {'ros__parameters': {
+        'scales': [1.0] * n + [scale], 'offsets': [0.0] * n + [offset]}}}}
+    f = tempfile.NamedTemporaryFile('w', prefix='omx_leader_gripper_', suffix='.yaml', delete=False)
+    with f:
+        yaml.safe_dump(data, f)
+    return f.name
 
 
 def load_sets(sets_file, selection):
@@ -92,6 +164,7 @@ def load_sets(sets_file, selection):
             if not isinstance(entry, dict) or not entry.get(key):
                 raise RuntimeError(f'{sets_file}: set "{name}" needs {key}.')
             ports.append(os.path.realpath(entry[key]))
+        gripper_scale_offset(sets_file, name, entry)
     if len(set(ports)) != len(ports):
         raise RuntimeError(f'{sets_file}: the same port is used more than once.')
 
@@ -290,9 +363,9 @@ def one_set(name, ports, use_mock, options, sequence):
 
     follower_urdf = robot_description(
         'omx_f', ports['follower_port'], use_mock, options['mock_initial'].get((name, 'follower')))
-    # With the guard, arm_controller keeps its own input topic and the guard
-    # publishes the checked commands there.
-    follower_remap = [] if guard else [(
+    # With either guard, arm_controller keeps its own input topic and the last
+    # guard publishes the checked commands there.
+    follower_remap = [] if guard or options['floor'] else [(
         f'/{name}/arm_controller/joint_trajectory',
         f'/{name}/leader/joint_trajectory',
     )]
@@ -331,6 +404,7 @@ def one_set(name, ports, use_mock, options, sequence):
         executable='joint_trajectory_executor',
         namespace=follower_ns,
         parameters=[start_params],
+        prefix=f'timeout --signal=INT --kill-after=5 {options["start_pose_timeout"]:g}',
         output='screen',
     )
     start_check = None
@@ -351,6 +425,12 @@ def one_set(name, ports, use_mock, options, sequence):
             output='screen',
         )
 
+    gripper = gripper_scale_offset(
+        'configs/sets.yaml', name, ports, leader_gripper_reversed(bringup_config))
+    if gripper and not use_mock and not broadcaster_has_scales():
+        raise RuntimeError(
+            f'set "{name}" has leader_gripper_map, but the installed command broadcaster has no '
+            'scales parameter. Run ./omx setup (it applies patches/open_manipulator).')
     leader_urdf = robot_description(
         'omx_l', ports['leader_port'], use_mock, options['mock_initial'].get((name, 'leader')))
     leader_control = Node(
@@ -361,6 +441,7 @@ def one_set(name, ports, use_mock, options, sequence):
             {'robot_description': leader_urdf},
             os.path.join(
                 bringup_config, 'omx_l_leader_ai', 'hardware_controller_manager.yaml'),
+            *([leader_map_file(*gripper)] if gripper else []),
         ],
         output='both',
     )
@@ -445,6 +526,11 @@ def one_set(name, ports, use_mock, options, sequence):
         ]
 
     def after_start_pose(event, context):
+        if event.returncode in TIMEOUT_EXIT:
+            return [LogInfo(msg=(
+                f'[{name}] start pose did not finish within {options["start_pose_timeout"]:g} s. '
+                'Leader not started.'
+            ))] + sequence.finished(name, False)
         if event.returncode != 0:
             return [LogInfo(msg=(
                 f'[{name}] start pose did not finish. Leader not started.'
@@ -519,22 +605,36 @@ def launch_setup(context):
         'move_base': LaunchConfiguration('move_base').perform(context).lower() == 'true',
         'connect_max_diff': float(LaunchConfiguration('connect_max_diff').perform(context)),
         'connect_timeout': float(LaunchConfiguration('connect_timeout').perform(context)),
+        'start_pose_timeout': float(LaunchConfiguration('start_pose_timeout').perform(context)),
         'set_names': list(sets),
         'guard_file': LaunchConfiguration('guard_file').perform(context),
     }
     # The guard settings are checked before any device is looked for or any node starts.
     mode = LaunchConfiguration('guard').perform(context).lower()
     if mode not in ('auto', 'true', 'false'):
-        raise RuntimeError(f'guard:={mode} must be true (or, with mock hardware, auto or false).')
-    if mode != 'true' and not use_mock:
+        raise RuntimeError(f'guard:={mode} must be true, false or (with mock hardware) auto.')
+    if mode == 'auto' and not use_mock:
         raise RuntimeError(
-            f'guard:={mode} is taken only with mock hardware. With the arms the collision '
-            'guard always runs when two or more sets start.')
+            'guard:=auto is taken only with mock hardware. With the arms give guard:=true, '
+            'or guard:=false to run without the collision guard (./omx start without --guard).')
     options['guard'] = use_guard(mode, options['guard_file'], list(sets))
+    floor_mode = LaunchConfiguration('floor_guard').perform(context).lower()
+    if floor_mode not in ('true', 'false'):
+        raise RuntimeError(f'floor_guard:={floor_mode} must be true or false.')
+    options['floor'] = floor_mode == 'true'
+    options['floor_file'] = LaunchConfiguration('floor_file').perform(context)
+    if options['floor']:
+        check_floor_file(options['floor_file'], list(sets))
     initial = LaunchConfiguration('mock_initial').perform(context).strip()
     if initial and not use_mock:
         raise RuntimeError('mock_initial is taken only with mock hardware.')
     options['mock_initial'] = parse_mock_initial(initial, list(sets))
+    if use_mock:
+        for name in sets:
+            options['mock_initial'].setdefault((name, 'follower'), {}).setdefault(
+                'gripper_joint_1', MOCK_FOLLOWER_GRIPPER)
+    if not (math.isfinite(options['start_pose_timeout']) and options['start_pose_timeout'] > 0):
+        raise RuntimeError('start_pose_timeout must be a positive number of seconds.')
     if not use_mock:
         check_devices(sets, leader)
 
@@ -549,21 +649,13 @@ def launch_setup(context):
                 '--guard-file', options['guard_file'],
                 '--sets', ','.join(sets),
                 '--rejoin-max-diff', str(options['connect_max_diff']),
+                *(['--input', FLOOR_OUTPUT] if options['floor'] else []),
                 '--ros-args', '-r', '__node:=collision_guard',
             ],
             additional_env=guard_env(),
             output='screen',
         )
-        halt = ExecuteProcess(
-            name='stop_followers',
-            cmd=[
-                'python3', '-m', 'omx_collision_guard.halt',
-                '--sets', ','.join(sets),
-                '--ros-args', '-r', '__node:=stop_followers',
-            ],
-            additional_env=guard_env(),
-            output='screen',
-        )
+        halt = stop_followers('stop_followers', sets)
 
         def after_guard(event, context):
             if state['shutting_down']:
@@ -588,7 +680,9 @@ def launch_setup(context):
             RegisterEventHandler(OnProcessExit(target_action=halt, on_exit=after_halt)),
         ]
     elif len(sets) > 1:
-        actions.append(LogInfo(msg='[guard] collision guard off (mock hardware).'))
+        actions.append(LogInfo(msg='[guard] collision guard off (mock hardware).' if use_mock else
+                               '[guard] collision guard OFF. Nothing keeps the arms apart.'))
+    actions += floor_guard(sets, options, state)
 
     if sorted(sets) == sorted(DUAL_SETS):
         actions.append(ExecuteProcess(
@@ -612,7 +706,76 @@ def launch_setup(context):
 
 def guard_env():
     return {'PYTHONPATH': os.pathsep.join(
-        p for p in (GUARD_PACKAGE, os.environ.get('PYTHONPATH', '')) if p)}
+        p for p in (GUARD_PACKAGE, FLOOR_PACKAGE, os.environ.get('PYTHONPATH', '')) if p)}
+
+
+def stop_followers(name, sets):
+    """Process that holds every follower where it stands (omx_collision_guard.halt)."""
+    return ExecuteProcess(
+        name=name,
+        cmd=[
+            'python3', '-m', 'omx_collision_guard.halt',
+            '--sets', ','.join(sets),
+            '--ros-args', '-r', '__node:=stop_followers',
+        ],
+        additional_env=guard_env(),
+        output='screen',
+    )
+
+
+def check_floor_file(floor_file, names):
+    """Raise when configs/floor.yaml (optional) does not fit the sets."""
+    for path in (GUARD_PACKAGE, FLOOR_PACKAGE):
+        if path not in sys.path:
+            sys.path.insert(0, path)
+    from omx_floor_guard.config import load
+    try:
+        load(floor_file, names)
+    except ValueError as error:
+        raise RuntimeError(str(error)) from None
+
+
+def floor_guard(sets, options, state):
+    """The floor guard and what happens when it exits while the arms run."""
+    if not options['floor']:
+        return [LogInfo(msg='[floor] floor guard OFF. Commands may press the grippers into the floor.')]
+    output = FLOOR_OUTPUT if options['guard'] else '/{set}/arm_controller/joint_trajectory'
+    node = ExecuteProcess(
+        name='floor_guard',
+        cmd=[
+            'python3', '-m', 'omx_floor_guard.node',
+            '--floor-file', options['floor_file'],
+            '--sets', ','.join(sets),
+            '--output', output,
+            '--ros-args', '-r', '__node:=floor_guard',
+        ],
+        additional_env=guard_env(),
+        output='screen',
+    )
+    halt = stop_followers('stop_followers_floor', sets)
+
+    def after_floor(event, context):
+        if state['shutting_down']:
+            return []
+        return [
+            LogInfo(msg=(
+                '[floor] Floor guard exited. Followers no longer take commands. '
+                'Stopping the followers.')),
+            halt,
+        ]
+
+    def after_halt(event, context):
+        if event.returncode == 0:
+            return [LogInfo(msg='[floor] stop confirmed. The followers hold their pose.')]
+        return [LogInfo(msg=(
+            '[floor] stop not confirmed. Support the followers by hand and run ./omx stop.'))]
+
+    return [
+        LogInfo(msg=f'[floor] floor guard on for {", ".join(sets)}.'),
+        node,
+        RegisterEventHandler(OnProcessExit(target_action=node, on_exit=after_floor)),
+        RegisterEventHandler(OnProcessExit(target_action=halt, on_exit=after_halt)),
+    ]
 
 
 def use_guard(mode, guard_file, names):
@@ -673,6 +836,13 @@ def generate_launch_description():
             description='Seconds to wait for the leader to match the follower.',
         ),
         DeclareLaunchArgument(
+            'start_pose_timeout',
+            default_value='30',
+            description=(
+                'Seconds the start pose of one follower may take. Past it the start pose '
+                'counts as not finished and the leader is not started.'),
+        ),
+        DeclareLaunchArgument(
             'guard',
             default_value='true',
             description=(
@@ -683,6 +853,18 @@ def generate_launch_description():
             'guard_file',
             default_value=DEFAULT_GUARD_FILE,
             description='YAML file with where each follower stands and what it holds.',
+        ),
+        DeclareLaunchArgument(
+            'floor_guard',
+            default_value='true',
+            description=(
+                'Keep every follower command above the floor (omx_floor_guard). '
+                'false lets commands press the grippers into the floor.'),
+        ),
+        DeclareLaunchArgument(
+            'floor_file',
+            default_value=DEFAULT_FLOOR_FILE,
+            description='Optional YAML file with the floor margin and per-set floor height (mm).',
         ),
         DeclareLaunchArgument(
             'mock_initial',

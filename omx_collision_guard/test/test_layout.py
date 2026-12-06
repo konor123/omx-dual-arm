@@ -37,7 +37,7 @@ def reach(arm, target, tool, joint5=0.0):
 
 
 class ExampleLayoutTest(unittest.TestCase):
-    """PLAN.md 3.5: two arms side by side, 300 mm apart, both working towards +y."""
+    """configs/guard.example.yaml: two arms side by side, 300 mm apart, both working towards +y."""
 
     @classmethod
     def setUpClass(cls):

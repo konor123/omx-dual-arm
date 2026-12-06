@@ -5,7 +5,7 @@ import re
 import unittest
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-TEST_FILES = ('scripts/test/*.py', 'omx_collision_guard/test/*.py')
+TEST_FILES = ('scripts/test/*.py', 'omx_collision_guard/test/*.py', 'omx_floor_guard/test/*.py')
 ROW = re.compile(r'\|\s*(TC-[A-Z]{3}-\d{3}-\d{2})\s*\|\s*([UMR])\s*\|')
 MENTION = re.compile(r'TC-[A-Z]{3}-\d{3}-\d{2}')
 NAME = re.compile(r'test_tc_([a-z]{3})_(\d{3})_(\d{2})')

@@ -105,7 +105,7 @@ def span(ps):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('--spacing', type=float, default=300.0, help='distance between the two joint-1 axes')
+    parser.add_argument('--spacing', type=float, default=270.0, help='distance between the two joint-1 axes')
     parser.add_argument('--near-y', type=float, default=150.0, help='Y of the towel edge nearest the bases')
     parser.add_argument('--inset', type=float, default=30.0, help='fold 1 grasp point inset from the corner along X')
     parser.add_argument('--grasp', type=float, default=15.0, help='grasp depth inside the edge')
