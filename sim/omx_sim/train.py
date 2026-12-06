@@ -25,7 +25,7 @@ def device() -> str:
 
 
 def command(dataset: str, out: str, steps: int, batch: int, chunk: int, dev: str, workers: int,
-            repo_id: str = 'local/omx_dual_sim') -> list[str]:
+            repo_id: str = 'local/omx_dual_sim', save_freq: int | None = None) -> list[str]:
     exe = shutil.which('lerobot-train') or os.path.join(os.path.dirname(sys.executable), 'lerobot-train')
     return [
         exe,
@@ -38,7 +38,7 @@ def command(dataset: str, out: str, steps: int, batch: int, chunk: int, dev: str
         '--policy.push_to_hub=false',
         f'--batch_size={batch}',
         f'--steps={steps}',
-        f'--save_freq={steps}',
+        f'--save_freq={save_freq or steps}',
         '--log_freq=100',
         f'--num_workers={workers}',
         f'--output_dir={os.path.abspath(out)}',
@@ -57,9 +57,12 @@ def main(argv=None):
     ap.add_argument('--chunk', type=int, default=50)
     ap.add_argument('--device', default=None, help='cuda, mps or cpu (default: what is available)')
     ap.add_argument('--workers', type=int, default=4)
+    ap.add_argument('--save-freq', type=int, default=None,
+                    help='keep a checkpoint every N steps (default: only the last), to pick one by evaluation')
     ap.add_argument('--dry-run', action='store_true', help='print the command only')
     a, extra = ap.parse_known_args(argv)
-    cmd = command(a.dataset, a.out, a.steps, a.batch, a.chunk, a.device or device(), a.workers) + extra
+    cmd = command(a.dataset, a.out, a.steps, a.batch, a.chunk, a.device or device(), a.workers,
+                  save_freq=a.save_freq) + extra
     print(' '.join(cmd), flush=True)
     if a.dry_run:
         return 0
