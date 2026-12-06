@@ -16,8 +16,19 @@ def write(tmp_path, top, side, fps=15):
     return str(p)
 
 
-def test_default_file_is_the_plan_layout():
+def test_default_file_is_two_top_views_over_the_towel_centre():
     fps, cams = load_cameras()
+    assert fps == 15 and list(cams) == ['top_left', 'top_right']
+    assert cams['top_left'].pos_mm == (-50, 250, 750) and cams['top_right'].pos_mm == (50, 250, 750)
+    for c in cams.values():                 # straight down, +Y at the top of the image, same lens
+        right, up = c.axes()
+        assert np.allclose(right, [1, 0, 0]) and np.allclose(up, [0, 1, 0])
+        assert (c.fovy_deg, c.width, c.height) == (55, 320, 240)
+
+
+def test_previous_top_side_file_is_the_plan_layout():
+    import os
+    fps, cams = load_cameras(os.path.join(os.path.dirname(__file__), '..', 'cameras_top_side.yaml'))
     assert fps == 15
     assert cams['top'].pos_mm == (0, 250, 750) and cams['side'].pos_mm == (500, 250, 250)
     right, up = cams['top'].axes()          # straight down, +Y at the top of the image

@@ -17,13 +17,14 @@ def sim():
 
 
 def test_model_has_four_arms_towel_and_cameras():
-    m = build_model(SceneConfig(cloth_spacing=25.0))
+    cfg = SceneConfig(cloth_spacing=25.0)
+    m = build_model(cfg)
     names = [m.joint(i).name for i in range(m.njnt)]
     for arm in ('left', 'right', 'leader_left', 'leader_right'):
         for j in ('joint1', 'joint5', 'gripper_joint_1'):
             assert f'{arm}/{j}' in names
     assert m.nflex == 1
-    assert {m.camera(i).name for i in range(m.ncam)} >= {'top', 'side'}
+    assert {m.camera(i).name for i in range(m.ncam)} >= set(cfg.cameras) == {'top_left', 'top_right'}
 
 
 def test_follower_frames_match_collision_guard_model(sim):

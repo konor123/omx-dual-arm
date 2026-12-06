@@ -1,0 +1,46 @@
+# 이전 시뮬레이션 카메라 설정 (위 top + 옆 side). 2026-12-05 학습(docs/sim-training-report-2026-12-05.md)에 쓴 것이다.
+# 지금 기본은 sim/cameras.yaml(탑뷰 두 대). 이 구성으로 돌리려면 명령에 --cameras sim/cameras_top_side.yaml을 준다.
+#
+# 좌표는 PLAN.md 3.5절의 작업대 좌표(mm): 원점은 두 팔로워 1번 관절 축 사이의 가운데 바닥,
+# X는 조작자가 보기에 오른쪽, Y는 조작자에게서 멀어지는 쪽, Z는 위.
+#
+# 아래 값은 출발값이다. 실제 카메라 배치와 다를 수 있다(실제 배치는 아직 재지 않았다).
+# 실제 카메라를 재면 이렇게 넣는다:
+#   pos_mm      렌즈 중심의 위치
+#   look_at_mm  화면 한가운데에 오는 매트 위의 점 (재기 쉬움). 이것을 쓰면 yaw_deg, pitch_deg는 무시된다
+#   yaw_deg     보는 방향을 위에서 본 각. +X가 0, +Y가 90, −X가 180
+#   pitch_deg   수평 아래로 숙인 각. 90이면 바로 아래를 본다(이때 화면 위쪽이 yaw 방향)
+#   roll_deg    보는 축으로 돌린 각(시계 방향 +). 보통 0
+#   fovy_deg    세로 화각. 카메라 사양의 세로 화각(또는 대각 화각에서 환산한 값)
+#   width, height  영상 크기(px). 실제 녹화의 크기에 맞춘다
+#
+# 카메라 이름과 개수도 이 파일에서 정한다(예: top_left, top_right). 이름은 소문자·숫자·_이고,
+# 적은 순서가 데이터셋과 정책의 영상 순서다. 영상 키는 observation.images.<이름>이다.
+# 실제 omx_dual 녹화(scripts/dual_arm.py의 CAMERAS)는 지금 top, side 두 이름만 받는다.
+# 시뮬레이션 데이터를 실제 녹화와 섞으려면 이름을 실제 쪽과 같게 둔다.
+#
+# fps: 녹화와 정책이 영상을 받는 주기. 처음 요청의 15 fps로 두었다.
+#      실제 녹화의 목표는 두 카메라 30 fps 이상이다(SPEC-300, PLAN.md 1단계 11번).
+#      width, height는 실제 카메라에서 아직 정하지 않았다(scripts/camera.py의 예시는 640 x 480, 30 fps).
+#      fps나 크기를 바꾸면 그 설정으로 녹화를 새로 하고 다시 학습해야 한다(평가가 맞지 않으면 알리고 멈춘다).
+fps: 15
+
+cameras:
+  top:
+    # PLAN.md 3.5절: 수건 중심 (0, 250) 위 700~800 mm에서 아래로. 매트 전체와 두 그리퍼가 보이게.
+    pos_mm: [0, 250, 750]
+    yaw_deg: 90          # 화면 위쪽이 +Y(조작자 반대쪽)
+    pitch_deg: 90
+    roll_deg: 0
+    fovy_deg: 42
+    width: 320
+    height: 240
+  side:
+    # TODOs.md '현장에서 정할 값': (500, 250, 250) mm에서 −X 쪽으로 15~25° 내려다봄.
+    pos_mm: [500, 250, 250]
+    yaw_deg: 180
+    pitch_deg: 20
+    roll_deg: 0
+    fovy_deg: 62
+    width: 320
+    height: 240

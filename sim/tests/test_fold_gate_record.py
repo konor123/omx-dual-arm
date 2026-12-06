@@ -88,12 +88,20 @@ def test_gate_refuses_out_of_range_and_clamps_steps():
 
 
 def test_dataset_features_match_omx_dual():
-    f = features(SceneConfig(mesh_dir=None).cameras)
+    import os
+    old = os.path.join(os.path.dirname(__file__), '..', 'cameras_top_side.yaml')
+    f = features(SceneConfig(cameras_file=old, mesh_dir=None).cameras)
     assert f['observation.state']['names'] == list(DUAL_JOINTS)
     assert f['action']['names'] == list(DUAL_JOINTS)
     assert list(k for k in f if k.startswith('observation.images.')) == [
-        'observation.images.top', 'observation.images.side']
+        'observation.images.top', 'observation.images.side']      # scripts/dual_arm.py CAMERAS
     assert f['observation.images.top']['shape'] == (240, 320, 3)
+    # the default file: two top views (real omx_dual recording does not take these names yet)
+    f = features(SceneConfig(mesh_dir=None).cameras)
+    assert f['observation.state']['names'] == list(DUAL_JOINTS)
+    assert list(k for k in f if k.startswith('observation.images.')) == [
+        'observation.images.top_left', 'observation.images.top_right']
+    assert f['observation.images.top_right']['shape'] == (240, 320, 3)
 
 
 def test_train_command_uses_act_chunk_50():

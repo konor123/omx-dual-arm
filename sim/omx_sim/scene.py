@@ -12,7 +12,7 @@ the operator, z up.
 * Leaders: kinematic shadows (no collision, gravity compensated) at the leader
   bases of PLAN.md 3.5. They draw the operator input; the real OMX-L has other
   link lengths, only the joint values matter (the follower copies them).
-* Mat, towel (MuJoCo flex grid), and the top and side cameras.
+* Mat, towel (MuJoCo flex grid), and the cameras of sim/cameras.yaml (two top views).
 
 Meshes are optional: if the upstream mesh folder is found (OMX_MESH_DIR,
 sim/assets/omx_f, ~/open_manipulator/...), they are drawn; otherwise the
@@ -91,7 +91,9 @@ def find_mesh_dir() -> str | None:
     return None
 
 
-CAMERA_NAMES = ('top', 'side')   # dual_arm.CAMERAS: the names the real omx_dual pipeline expects
+# dual_arm.CAMERAS: the names the real omx_dual pipeline expects today. The sim takes its
+# names from sim/cameras.yaml (now top_left, top_right); sim/cameras_top_side.yaml keeps these.
+CAMERA_NAMES = ('top', 'side')
 NAME_RE = r'^[a-z][a-z0-9_]*$'
 
 
