@@ -12,6 +12,8 @@
 
 `sim/.venv`(uv, Python 3.12)에 MuJoCo, LeRobot 등을 설치하고(약 1.3 GB), OMX-F 메시(ROBOTIS open_manipulator, 약 5 MB)를 `sim/assets/omx_f`로 복사한다. 메시는 `~/open_manipulator`에 있으면 거기서, 없으면 GitHub에서 받는다. 다른 곳에 있으면 `sim/fetch_assets.sh <open_manipulator 폴더>`. 메시가 없어도 돌아가고, 그때는 충돌 상자를 그린다.
 
+**리눅스·WSL2 (NVIDIA)**: 같은 `./omx sim setup`으로 된다. PyPI의 PyTorch가 CUDA 빌드로 깔린다(2026-12-06, WSL2 Ubuntu 24.04·RTX 4090에서 `torch 2.15.0+cu132`, `torch.cuda.is_available()` 참). 창 없이 카메라 영상을 만드는 명령(`demo`, `eval`, `test`, `view --snapshot`)은 `sim/run.sh`가 `MUJOCO_GL=egl`로 돌린다. WSL2에서는 Mesa의 d3d12 드라이버(`GALLIUM_DRIVER=d3d12`)로 EGL이 NVIDIA GPU에 붙는다. 없으면 Mesa가 CPU(llvmpipe)로 그리는데 320 × 240 한 장에 약 7 ms라 그래도 돈다. EGL이 없는 PC는 `apt install libosmesa6` 뒤 `MUJOCO_GL=osmesa`를 준다. 이미 준 `MUJOCO_GL`, `GALLIUM_DRIVER`가 먼저다. `libegl1`, `libgl1-mesa-dri`(Ubuntu 기본 Mesa)가 있어야 한다.
+
 ## 손으로 조작해 보기
 
 ```bash
