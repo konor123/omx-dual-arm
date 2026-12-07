@@ -6,6 +6,9 @@
 #   train ...             ACT training on a recorded dataset (python -m omx_sim.train --help)
 #   eval  ...             policy roll-outs and the half-fold table (python -m omx_sim.evaluate --help)
 #   ros-leader ...        real leaders (ROS 2) or a recorded file drive the sim (python -m omx_sim.ros_leader --help)
+#   rl1 ...               RL1: search the scripted demo's place numbers (python -m omx_sim.cem --help)
+#   rl2 ...               RL2: place-correction residual on ACT (python -m omx_sim.residual --help)
+#   compare ...           one table of several eval folders, with 95 % intervals (python -m omx_sim.compare --help)
 #   test                  unit tests of sim/tests
 set -eu
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -39,6 +42,9 @@ case "$cmd" in
     train) need_env; exec "$PY" -m omx_sim.train "$@" ;;
     eval)  need_env; headless; exec "$PY" -m omx_sim.evaluate "$@" ;;
     ros-leader) need_env; exec "$PY" -m omx_sim.ros_leader "$@" ;;
+    rl1)   need_env; headless; exec "$PY" -m omx_sim.cem "$@" ;;
+    rl2)   need_env; headless; exec "$PY" -m omx_sim.residual "$@" ;;
+    compare) need_env; exec "$PY" -m omx_sim.compare "$@" ;;
     test)  need_env; headless; cd "$HERE" && exec "$PY" -m pytest -q tests "$@" ;;
-    *) sed -n '2,10p' "$0"; exit 1 ;;
+    *) sed -n '2,13p' "$0"; exit 1 ;;
 esac

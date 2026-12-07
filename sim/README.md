@@ -57,6 +57,37 @@
 - **학습**은 `lerobot-train`(ACT, chunk 50, batch 8, `PLAN.md` 3단계 8번의 설정에서 step만 줄임)이다. 실제 `omx_dual` 데이터셋도 `--dataset`에 그 폴더를 주면 같은 명령으로 학습한다. 장치는 CUDA → MPS → CPU 순서로 고른다. 처음 한 번 torchvision의 ResNet18 가중치(45 MB)를 받는다.
 - **평가**는 `./omx start --no-leader`의 명령 길을 따른다: 정책(`sim/cameras.yaml`의 fps) → 정책 명령 관문의 검사(`scripts/policy_gate.py`의 `validate_step`·`clamp_step`, `configs/dual_arm.yaml` 또는 예시 파일의 관절 범위와 100 Hz당 이동량 상한) → 충돌 방지 → 팔로워. 충돌 방지가 세우면 실패다. 판정은 SPEC-400 4.4절의 반 접기 기준(두 그리퍼가 열리고 수건에서 50 mm 이상 떨어진 첫 프레임에서 옮긴 두 모서리가 맞출 모서리에서 각각 15 mm 안)이고, 수건이 매트 밖으로 나가면 실패다. 수건 자리는 시연에 쓰지 않은 seed(50000부터)로 놓는다. 결과는 `trials.csv`, `summary.json`(성공 수, 95% Wilson 구간, 실패 단계별 횟수)과 앞 3회의 카메라별 영상이다. 실패 단계: `grasp`(먼 모서리가 20 mm도 안 들림), `carry`(들었으나 앞으로 120 mm도 못 옴), `release`(놓고 50 mm 떨어지지 못함), `off_mat`(매트 밖), `place`(옮겨 놓았으나 모서리가 15 mm 밖), `pass_dragged`(놓을 때 통과했으나 빼면서 모서리를 끌어 15 mm 밖으로).
 
+## 강화학습 (RL1·RL2)
+
+설계는 `docs/sim-training-report-2026-12-05.md` 5절, 진행 상황(중간 기록)은 `docs/sim-rl-wip-2026-12-07.md`에 있다. 결과 보고서는 RL1·RL2 비교 평가가 끝난 뒤 쓴다. 둘 다 "처음부터 배우는" 강화학습이 아니라 모방학습 위에 작게 붙이는 것이다. 시뮬레이션 한 시행이 이 PC(CPU 8개)에서 약 60–100초라, 시행 수가 수백~수천 회에 그치는 방법만 골랐다.
+
+```bash
+# RL1: 스크립트 시연의 놓기 숫자 7개를 CEM으로 찾고, 그 숫자로 시연을 다시 모아 ACT를 학습
+./omx sim rl1   --out sim/out/rl1 --iters 8 --pop 12 --seeds 6 --val-seeds 30 --workers 7
+./omx sim eval  --expert --expert-params sim/out/rl1/best.json --trials 30 --workers 8 --out sim/out/eval_expert_rl1
+./omx sim demo  --out sim/out/ds_rl1 --episodes 200 --seed 1000 --workers 7 --expert-params sim/out/rl1/best.json
+./omx sim train --dataset sim/out/ds_rl1 --out sim/out/act_rl1 --steps 30000 --batch 32 --save-freq 10000
+
+# RL2: ACT 위에 놓기 보정 잔차 정책을 학습하고, 정답 위치 / 영상 추정 위치로 평가
+./omx sim rl2 train  --policy sim/out/act_tv2_b32/checkpoints/030000/pretrained_model --out sim/out/rl2 --workers 8
+./omx sim rl2 vision --data sim/out/rl2/vision --out sim/out/rl2/vision.pt
+./omx sim eval --policy <ACT> --residual sim/out/rl2/policy.pt --trials 30 --workers 8 --out sim/out/eval_rl2_truth
+./omx sim eval --policy <ACT> --residual sim/out/rl2/policy.pt --residual-obs image --vision sim/out/rl2/vision.pt \
+               --trials 30 --workers 8 --out sim/out/eval_rl2_image
+
+# 같은 자리에서 한 표로 (95 % Wilson 구간, 첫 줄과의 짝 비교)
+./omx sim compare --seeds 50000 50029 act=sim/out/eval_act rl1=sim/out/eval_act_rl1 rl2=sim/out/eval_rl2_truth
+```
+
+- **보상**(둘이 같음, `omx_sim/cem.py`의 `reward`): 평가 판정(`fold_check`)의 나쁜 쪽 모서리 오차를 100 mm에서 자른 값 ÷ 10을 빼고, 반 접기 통과면 +5, 매트 밖이면 −3, 충돌 방지 정지면 −5, 스크립트 경로가 없으면 −12.
+- **수건 자리 seed**: 시연 1000부터, RL1 탐색 20000부터, RL1 검증 40000부터, RL2 학습 30000부터, 평가 50000부터. 평가 자리는 어느 학습에도 쓰지 않는다.
+- **RL1** (`omx_sim/cem.py`): 숫자 7개는 `omx_sim/expert.py`의 `PARAM_SPACE`(팔별 놓는 자리 앞쪽 넘김·안쪽 이동, 놓는 높이, 빼는 길이, 놓는 숙임 각 더하기)이고, 기본값은 손으로 맞춘 지금 값이다. 한 회에 후보 `pop`개(지금 평균 포함)를 같은 수건 자리 `seeds`곳에서 돌리고(자리가 같아 후보 차이만 비교된다), 점수 상위 `elite`개로 평균과 퍼짐을 옮긴다. 시연 녹화와 같은 무작위(속도 ±10 %, 집는 숙임 52–58°, 2 mm 흔들림)를 그대로 둔다. 끝에 기본값과 찾은 값을 새 자리 `val-seeds`곳에서 다시 돌려 나은 쪽을 `best.json`에 쓴다. 회마다 `state.json`을 저장하므로 같은 명령을 다시 실행하면 이어서 한다.
+- **RL2** (`omx_sim/residual.py`): ACT는 그대로 두고, 두 손이 집은 뒤(그리퍼가 열렸다 닫힘) 손끝이 둘 다 y 0.22 m 안으로 오면 한 번 보고 팔마다 손끝 x·y 보정(각 ±30 mm 안)을 정한다. 그 뒤 ACT의 목표 관절값마다 손끝을 그만큼 옮겨(같은 숙임·손목·그리퍼로 역기구학, 닿지 않으면 15°까지 더 숙임, 그래도 안 되면 ACT 값 그대로) 0.6초에 걸쳐 들인다. 옮긴 목표는 정책 명령 관문 → 충돌 방지 → 팔로워를 그대로 거친다. 관측은 먼 모서리 − 가까운 모서리(팔마다 x·y·z)와 손끝 − 가까운 모서리(팔마다 x·y) 10개다.
+  - 결정이 시행마다 한 번이라 한 단계 문제(문맥 밴딧)다. 결정 전까지의 경로는 보정과 상관없으므로, 학습 자리마다 ACT를 결정 순간까지 한 번 돌려 시뮬레이션 상태를 저장(`TowelSim.snapshot`)하고, 거기서 보정만 바꾼 결말을 여러 번 돌린다(뽑은 보정 `k`개 + 보정 0 + 정책 평균). 정책은 가우스 MLP(10→64→64→4)이고, 같은 자리 결말들의 평균을 기준선으로 뺀 이점으로 PPO-clip 갱신을 한다(GRPO와 같은 묶음 기준선, 비평가 없음). 회마다 `ckpt.pt`, `policy.pt`를 남기므로 이어서 할 수 있다.
+  - `rl2 train`은 결정 순간과 그 앞 7프레임의 카메라 영상과 정답 관측을 `vision/seed_*.npz`로 남긴다. `rl2 vision`은 이것으로 두 탑뷰 영상 → 관측 10개를 내는 ResNet18을 학습해(자리 15 %는 검증용으로 뗌) `--residual-obs image`에 쓴다. 실제 팔에서는 시뮬레이션 정답 위치가 없으므로 이 경로가 옮겨 갈 수 있는 쪽이다.
+- **평가 병렬**: `eval --workers N`은 시행을 N개 프로세스에 나눠 돌린다. 시행마다 시뮬레이션을 처음 상태로 돌려 시작하므로 결과는 한 프로세스로 돌릴 때와 같아야 한다(이전 평가와 같은지 아직 확인하지 않음, docs/sim-rl-wip-2026-12-07.md).
+- 강화학습으로 얻은 숫자와 보정 정책은 천 물리를 실제 수건에 맞추기 전에는 실제 팔에 쓰지 않는다(5.4절).
+
 ## 카메라 설정 (`sim/cameras.yaml`)
 
 카메라의 이름·개수, 위치, 각도, 화각, 영상 크기와 영상 주기(fps)는 이 파일 한 곳에만 있다. 손 조작 녹화, 스크립트 시연 녹화, 학습 데이터의 영상 크기, 정책 평가가 모두 이 파일을 읽는다. 다른 파일을 쓰려면 `--cameras <파일>`을 준다(`view`, `demo`, `eval`, `ros-leader`).

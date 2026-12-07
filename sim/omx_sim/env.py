@@ -11,6 +11,7 @@ DUAL_JOINTS: left joint1..gripper_joint_1, then right.
 """
 from __future__ import annotations
 
+import copy
 import math
 from dataclasses import dataclass, field
 
@@ -140,6 +141,19 @@ class TowelSim:
         d.qpos[self.vert_qpos + 1] += delta[:, 1]
 
     # ---------------------------------------------------------------- state
+
+    def snapshot(self) -> dict:
+        """Everything a later restore() needs to go on exactly as from here (MjData copy, guard state)."""
+        return {'data': copy.copy(self.data), 'time0': self.time0, 'events': list(self.events),
+                'last_command': self.last_command.copy(), 'arbiter': copy.deepcopy(self.arbiter)}
+
+    def restore(self, snap: dict):
+        """Back to a snapshot(); the snapshot stays usable for further restores."""
+        self.data = copy.copy(snap['data'])
+        self.time0 = snap['time0']
+        self.events = list(snap['events'])
+        self.last_command = snap['last_command'].copy()
+        self.arbiter = copy.deepcopy(snap['arbiter'])
 
     @property
     def now(self) -> float:

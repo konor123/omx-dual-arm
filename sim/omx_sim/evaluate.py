@@ -126,15 +126,17 @@ def wilson(k, n, z=1.96):
     return (round(max(0.0, c - h), 3), round(min(1.0, c + h), 3))
 
 
-def main(argv=None):
-    from .demo import TASK
-    from .env import Cameras, TowelSim
-    from .rollout import judge, run_trial
-    from .scene import SceneConfig
-
+def build_parser():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--policy', help='pretrained_model folder of lerobot-train')
     ap.add_argument('--expert', action='store_true', help='run the scripted demonstration instead (reference)')
+    ap.add_argument('--expert-params', default=None,
+                    help='with --expert: JSON of place numbers (best.json of ./omx sim rl1); default hand-tuned')
+    ap.add_argument('--residual', default=None,
+                    help='with --policy: place-correction residual policy (policy.pt of ./omx sim rl2 train)')
+    ap.add_argument('--residual-obs', choices=('truth', 'image'), default='truth',
+                    help='what the residual sees: simulated corner positions, or estimated from the images')
+    ap.add_argument('--vision', default=None, help='with --residual-obs image: vision.pt of ./omx sim rl2 vision')
     ap.add_argument('--trials', type=int, default=20)
     ap.add_argument('--seed', type=int, default=50000, help='placement seeds seed..seed+trials-1 (demos used 0..)')
     ap.add_argument('--spread-mm', type=float, default=10.0)
@@ -145,18 +147,38 @@ def main(argv=None):
     ap.add_argument('--cameras', default=None, help='camera file (default sim/cameras.yaml)')
     ap.add_argument('--n-action-steps', type=int, default=None,
                     help='actions of each predicted chunk to run before predicting again (default: as trained)')
-    a = ap.parse_args(argv)
-    if not a.expert and not a.policy:
-        ap.error('--policy or --expert')
+    ap.add_argument('--workers', type=int, default=1,
+                    help='trials in parallel (one simulation and policy per process); results do not change')
+    return ap
 
-    os.makedirs(a.out, exist_ok=True)
-    cfg = SceneConfig(cameras_file=os.path.abspath(a.cameras)) if a.cameras else SceneConfig()
-    sim = TowelSim(cfg)
-    cams = Cameras(sim)
-    gate_path, limits, max_step = gate_config()
-    runner = PolicyRunner(a.policy, a.device, a.n_action_steps) if a.policy else None
-    if runner is not None:
-        runner.check_cameras(cfg.cameras)
+
+class _Context:
+    """Simulation, cameras, policy and residual of one process."""
+
+    def __init__(self, a):
+        from .env import Cameras, TowelSim
+        from .scene import SceneConfig
+        self.a = a
+        self.cfg = SceneConfig(cameras_file=os.path.abspath(a.cameras)) if a.cameras else SceneConfig()
+        self.sim = TowelSim(self.cfg)
+        self.cams = Cameras(self.sim)
+        self.gate_path, self.limits, self.max_step = gate_config()
+        self.runner = PolicyRunner(a.policy, a.device, a.n_action_steps) if a.policy else None
+        self.residual = None
+        if a.residual:
+            from .kin import arms_from_guard
+            from .residual import Residual, make_decider
+            self.decide = make_decider(a.residual, a.residual_obs, a.vision, a.device)
+            self.residual = Residual(arms_from_guard(self.cfg.guard_file), self.decide)
+        if a.expert:
+            from .expert import load_params
+            self.expert_params = load_params(a.expert_params)
+
+    def check(self):
+        a, cfg = self.a, self.cfg
+        if self.runner is None:
+            return
+        self.runner.check_cameras(cfg.cameras)
         info = os.path.join(a.policy, 'train_config.json')
         if os.path.isfile(info):
             with open(info, encoding='utf-8') as f:
@@ -167,34 +189,52 @@ def main(argv=None):
                     fps = json.load(f)['fps']
                 if fps != cfg.fps:
                     raise SystemExit(f'학습 데이터 {fps} fps, 카메라 설정 {cfg.fps} fps. 같게 하세요.')
-    rows = []
-    for i in range(a.trials):
+
+    def trial(self, i):
+        from .demo import TASK
+        from .rollout import judge, run_trial
+        a, sim, cams, runner = self.a, self.sim, self.cams, self.runner
         seed = a.seed + i
         place = placement_for(seed, a.spread_mm, a.spread_deg)
         sim.reset(place)
         frames = []
+        extra = {}
         if runner is not None:
             runner.reset()
-            gate = Gate(limits, max_step, sim.follower_q())
-            state = {'stop_at': None}
+            gate = Gate(self.limits, self.max_step, sim.follower_q())
+            res = self.residual
+            if res is not None:
+                res.reset()
 
             def on_frame(s, images):
                 if i < a.videos:
                     frames.append(side_by_side(*images.values()))
-                gate.offer(runner(s.follower_q(), images, TASK))
+                action = runner(s.follower_q(), images, TASK)
+                if res is not None:
+                    action = res(s, images, action)
+                gate.offer(action)
 
             def leader_fn(t, s):
                 return gate.tick()
 
             result = run_trial(sim, leader_fn, TRIAL_S, cams=cams, on_frame=on_frame, through_leader=False)
             result['gate_refused'] = gate.refused
+            if res is not None:
+                extra = {'residual_on_s': None if res.t_on is None else round(res.t_on, 2),
+                         'residual_ik_fail': res.ik_fail,
+                         **{f'residual_{k}_mm': round(float(v), 1) for k, v in zip(('lx', 'ly', 'rx', 'ry'), res.offset)}}
+                if res.t_on is not None and self.decide.last_obs is not None:
+                    err = (np.asarray(self.decide.last_obs) - res.obs) * 100.0
+                    extra['obs_err_far_mm'] = round(float(np.abs(err[[0, 1, 3, 4]]).max()), 1)
+                    extra['obs_err_tip_mm'] = round(float(np.abs(err[6:]).max()), 1)
         else:
-            from .expert import HalfFoldExpert
+            from .expert import HalfFoldExpert, expert_kwargs
             from .kin import arms_from_guard
             v = sim.towel_vertices()
             try:
                 ex = HalfFoldExpert(arms_from_guard(sim.cfg.guard_file),
-                                    {k: v[j] for k, j in sim.corner_ids.items()}, np.random.default_rng(seed))
+                                    {k: v[j] for k, j in sim.corner_ids.items()}, np.random.default_rng(seed),
+                                    **expert_kwargs(self.expert_params))
             except ValueError as e:      # no feasible path for this towel placement: counted as a failure
                 ex = None
                 result = {**judge(sim), 'half_fold': 'fail', 'fail_reason': f'expert: {e}', 'sim_s': 0.0,
@@ -207,13 +247,59 @@ def main(argv=None):
             if ex is not None:
                 result = run_trial(sim, lambda t, s: ex(t), TRIAL_S, cams=cams, on_frame=on_frame)
         row = {'trial': i + 1, 'seed': seed, **{f'towel_{k}': round(v, 1) for k, v in asdict(place).items()},
-               **{k: v for k, v in result.items() if not isinstance(v, list)}}
-        rows.append(row)
-        print(f"[{i + 1}/{a.trials}] {row['half_fold']} 왼 {row['edge_err_left_mm']} mm 오른 {row['edge_err_right_mm']} mm "
-              f"단계 {row.get('stage')} 겹침 {row['far_over_near']} 거부 {row.get('gate_refused', 0)} 충돌방지 {row['guard_rejects']}/{row['guard_stops']} "
-              f"({row['wall_s']} s)", flush=True)
+               **{k: v for k, v in result.items() if not isinstance(v, list)}, **extra}
         if frames:
-            save_video(os.path.join(a.out, f'trial_{i + 1:02d}.mp4'), frames, cfg.fps)
+            save_video(os.path.join(a.out, f'trial_{i + 1:02d}.mp4'), frames, self.cfg.fps)
+        return row
+
+
+_CTX = None
+
+
+def _worker(job):
+    global _CTX
+    a_dict, i = job
+    if _CTX is None:
+        _CTX = _Context(argparse.Namespace(**a_dict))
+    return _CTX.trial(i)
+
+
+def _print_row(row, n):
+    print(f"[{row['trial']}/{n}] {row['half_fold']} 왼 {row['edge_err_left_mm']} mm 오른 {row['edge_err_right_mm']} mm "
+          f"단계 {row.get('stage')} 겹침 {row['far_over_near']} 거부 {row.get('gate_refused', 0)} "
+          f"충돌방지 {row['guard_rejects']}/{row['guard_stops']} ({row['wall_s']} s)", flush=True)
+
+
+def main(argv=None):
+    ap = build_parser()
+    a = ap.parse_args(argv)
+    if not a.expert and not a.policy:
+        ap.error('--policy or --expert')
+    if a.residual and not a.policy:
+        ap.error('--residual needs --policy')
+    if a.residual_obs == 'image' and not a.vision:
+        ap.error('--residual-obs image needs --vision')
+    os.makedirs(a.out, exist_ok=True)
+    ctx = _Context(a)
+    ctx.check()
+    gate_path = ctx.gate_path
+    n_steps = ctx.runner.policy.config.n_action_steps if ctx.runner else None
+    if a.workers > 1:
+        ctx.cams.close()
+        del ctx
+        import multiprocessing as mp
+        rows = []
+        with mp.get_context('spawn').Pool(a.workers) as pool:
+            for row in pool.imap_unordered(_worker, [(vars(a), i) for i in range(a.trials)]):
+                rows.append(row)
+                _print_row(row, a.trials)
+        rows.sort(key=lambda r: r['trial'])
+    else:
+        rows = []
+        for i in range(a.trials):
+            rows.append(ctx.trial(i))
+            _print_row(rows[-1], a.trials)
+        ctx.cams.close()
     keys = list(dict.fromkeys(k for r in rows for k in r))
     with open(os.path.join(a.out, 'trials.csv'), 'w', newline='', encoding='utf-8') as f:
         w = csv.DictWriter(f, fieldnames=keys)
@@ -223,7 +309,7 @@ def main(argv=None):
     errs = [max(r['edge_err_left_mm'], r['edge_err_right_mm']) for r in rows]
     summary = {
         'source': 'expert' if a.expert else a.policy,
-        'n_action_steps': runner.policy.config.n_action_steps if runner else None, 'trials': len(rows), 'half_fold_pass': k,
+        'n_action_steps': n_steps, 'trials': len(rows), 'half_fold_pass': k,
         'pass_rate': round(k / max(1, len(rows)), 3), 'wilson95': wilson(k, len(rows)),
         'median_worse_corner_mm': round(float(np.median(errs)), 1),
         'median_far_over_near': round(float(np.median([r['far_over_near'] for r in rows])), 3),
@@ -233,10 +319,14 @@ def main(argv=None):
         'gate_config': os.path.relpath(gate_path, REPO), 'seeds': [a.seed, a.seed + a.trials - 1],
         'criterion': 'SPEC-400 half_fold: both moved corners within 15 mm, first frame grippers open and 50 mm away',
     }
+    if a.expert_params:
+        summary['expert_params'] = os.path.abspath(a.expert_params)
+    if a.residual:
+        summary.update(residual=os.path.abspath(a.residual), residual_obs=a.residual_obs,
+                       residual_triggered=sum(r.get('residual_on_s') is not None for r in rows))
     with open(os.path.join(a.out, 'summary.json'), 'w', encoding='utf-8') as f:
         json.dump(summary, f, indent=2, ensure_ascii=False)
     print(json.dumps(summary, ensure_ascii=False))
-    cams.close()
     return 0
 
 

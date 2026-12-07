@@ -42,6 +42,41 @@ class Segment:
 DT = 0.01                      # the path is solved and checked at 100 Hz
 MAX_JUMP = 0.05                # rad per 10 ms on joints 1-4: more means an elbow flip or a bad solve
 
+# The place numbers RL1 (omx_sim.cem) searches: (hand-tuned default, low, high).
+# Keys map to HalfFoldExpert keyword arguments in expert_kwargs(); _l/_r are the two arms.
+PARAM_SPACE = {
+    'place_shift_l': (40.0, 0.0, 75.0),    # mm the hand overshoots towards the operator
+    'place_shift_r': (35.0, 0.0, 75.0),
+    'place_in_l': (11.0, -30.0, 30.0),     # mm the hand moves towards the middle
+    'place_in_r': (-8.0, -30.0, 30.0),
+    'place_z_mm': (22.0, 10.0, 40.0),      # fingertip height when the gripper opens
+    'retreat_mm': (40.0, 15.0, 70.0),      # slide-out along the gripper before going up
+    'place_pitch_add': (0.0, 0.0, 20.0),   # deg steeper than the shallowest feasible place tilt
+}
+DEFAULT_PARAMS = {k: v[0] for k, v in PARAM_SPACE.items()}
+
+
+def expert_kwargs(params: dict | None) -> dict:
+    """HalfFoldExpert keyword arguments from a PARAM_SPACE dict (missing keys: defaults)."""
+    p = dict(DEFAULT_PARAMS, **(params or {}))
+    unknown = set(p) - set(PARAM_SPACE)
+    if unknown:
+        raise ValueError(f'unknown expert parameters: {sorted(unknown)}')
+    return {'place_shift_mm': (p['place_shift_l'], p['place_shift_r']),
+            'place_in_mm': (p['place_in_l'], p['place_in_r']),
+            'place_z_mm': p['place_z_mm'], 'retreat_mm': p['retreat_mm'],
+            'place_pitch_add': p['place_pitch_add']}
+
+
+def load_params(path: str | None) -> dict | None:
+    """Expert parameters from JSON: {"params": {...}} (omx_sim.cem best.json) or a flat dict."""
+    if not path:
+        return None
+    import json
+    with open(path, encoding='utf-8') as f:
+        d = json.load(f)
+    return dict(d.get('params', d))
+
 
 class HalfFoldExpert:
     """Leader targets for one half fold. Raises ValueError when the path is not feasible.
@@ -54,8 +89,12 @@ class HalfFoldExpert:
 
     def __init__(self, kin, corners_xy: dict, rng=None, speed=1.0, pitch=55.0, jitter_mm=0.0,
                  inset_mm=INSET_MM, grasp_mm=GRASP_MM, place_shift_mm=(40.0, 35.0), place_in_mm=(11.0, -8.0),
-                 retreat_mm=40.0, grasp_z_mm=14.0, place_z_mm=22.0, place_pitch=None):
-        """corners_xy: {'near_left': (x, y), ...} in metres, from the towel as it lies."""
+                 retreat_mm=40.0, grasp_z_mm=14.0, place_z_mm=22.0, place_pitch=None, place_pitch_add=0.0):
+        """corners_xy: {'near_left': (x, y), ...} in metres, from the towel as it lies.
+
+        place_pitch_add: place tilt at least this many degrees steeper than the shallowest
+        feasible one (the shallowest is kept when no steeper path is feasible).
+        """
         self.kin = kin
         self.pitch = pitch
         rng = rng or np.random.default_rng()
@@ -122,7 +161,10 @@ class HalfFoldExpert:
             self.hover_q = self._solve(hover, OPEN, g)
             if self.hover_q is None:
                 continue
+            shallowest = None    # (tilt, segments, duration, path) when place_pitch_add asks for steeper
             for P in (p for p in place_pitches if p >= g or place_pitch is not None):
+                if shallowest is not None and P < shallowest[0] + place_pitch_add:
+                    continue
                 self.segments = segments(g, float(P))
                 self.duration = sum(seg.duration for seg in self.segments)
                 try:
@@ -130,7 +172,14 @@ class HalfFoldExpert:
                 except ValueError as e:
                     reason = f'place out of reach ({e})'
                     continue
+                if place_pitch_add > 0 and shallowest is None:
+                    shallowest = (float(P), self.segments, self.duration, self.path)
+                    continue
                 self.pitch, self.place_pitch = g, float(P)
+                return
+            if shallowest is not None:     # nothing steeper is feasible: keep the shallowest
+                self.place_pitch, self.segments, self.duration, self.path = shallowest
+                self.pitch = g
                 return
         raise ValueError(reason)
 

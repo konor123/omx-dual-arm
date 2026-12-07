@@ -29,9 +29,9 @@ def placement_for(seed: int, spread_mm: float, spread_deg: float):
 
 
 def _worker(args):
-    seed, spread_mm, spread_deg, cameras_file = args
+    seed, spread_mm, spread_deg, cameras_file, params = args
     from .env import Cameras, TowelSim
-    from .expert import HalfFoldExpert
+    from .expert import HalfFoldExpert, expert_kwargs
     from .kin import arms_from_guard
     from .rollout import run_trial
     from .scene import SceneConfig
@@ -46,7 +46,7 @@ def _worker(args):
     corners = {k: v[i] for k, i in sim.corner_ids.items()}
     try:
         expert = HalfFoldExpert(kin, corners, rng, speed=float(rng.uniform(0.9, 1.1)),
-                                pitch=float(rng.uniform(52, 58)), jitter_mm=2.0)
+                                pitch=float(rng.uniform(52, 58)), jitter_mm=2.0, **expert_kwargs(params))
     except ValueError as e:
         return seed, place, {'half_fold': 'fail', 'fail_reason': str(e)}, None
     states, actions = [], []
@@ -82,7 +82,11 @@ def main(argv=None):
     ap.add_argument('--cameras', default=default_cameras_file(),
                     help='camera file: position, angle, image size, fps (default sim/cameras.yaml)')
     ap.add_argument('--keep-failed', action='store_true')
+    ap.add_argument('--expert-params', default=None,
+                    help='JSON of scripted-demo place numbers (best.json of ./omx sim rl1); default: hand-tuned')
     a = ap.parse_args(argv)
+    from .expert import load_params
+    params = load_params(a.expert_params)
 
     max_trials = a.max_trials or 6 * a.episodes
     ds = open_dataset(a.out, SceneConfig(cameras_file=os.path.abspath(a.cameras), mesh_dir=None))
@@ -92,7 +96,10 @@ def main(argv=None):
     trials_log = open(os.path.join(meta_dir, 'trials.jsonl'), 'a', encoding='utf-8')
     kept = tried = passed = 0
     t0 = time.time()
-    jobs = ((a.seed + i, a.spread_mm, a.spread_deg, os.path.abspath(a.cameras)) for i in range(max_trials))
+    if params is not None:
+        with open(os.path.join(meta_dir, 'expert_params.json'), 'w', encoding='utf-8') as f:
+            json.dump({'params': params, 'source': os.path.abspath(a.expert_params)}, f, indent=2)
+    jobs = ((a.seed + i, a.spread_mm, a.spread_deg, os.path.abspath(a.cameras), params) for i in range(max_trials))
     with mp.get_context('spawn').Pool(a.workers) as pool:
         for seed, place, result, frames in pool.imap_unordered(_worker, jobs):
             tried += 1

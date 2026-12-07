@@ -35,7 +35,7 @@ usage() {
   pose <이름>      두 팔로워를 configs/poses.yaml 의 자세(start, end, wait)로 한 팔씩 옮긴다 (--no-leader --guard 로 켠 뒤)
   cameras          팔 없이 Zenoh와 카메라만 켠다 (카메라 위치 맞추기). 끌 때는 ./omx stop
   panel            브라우저 조작판을 연다: 켜기·끄기·자세, 실시간 카메라와 관절, 녹화·변환·학습·추론 (ui/README.md)
-  sim <명령>       팔 없이 MuJoCo 시뮬레이션 (setup, view, demo, train, eval, test). sim/README.md
+  sim <명령>       팔 없이 MuJoCo 시뮬레이션 (setup, view, demo, train, eval, rl1, rl2, compare, test). sim/README.md
 
 start 옵션: --no-leader (리더 없이 팔로워만. 학습한 모델로 움직일 때)
            --guard     (두 세트일 때 충돌 방지를 켠다. configs/guard.yaml 필요. 기본은 꺼짐이고 ./omx pose 는 켰을 때만 된다)
