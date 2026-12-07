@@ -10,6 +10,7 @@ sys.path.insert(0, LEARNING)
 
 import export_cyclo  # noqa: E402
 import make_synthetic_dataset as synth  # noqa: E402
+import make_towel300_dataset as towel300  # noqa: E402
 from omx_lerobot import (  # noqa: E402
     DOF,
     DUAL_JOINTS,
@@ -142,6 +143,57 @@ class SyntheticDemos(unittest.TestCase):
         self.assertEqual(json.dumps(TASKS, sort_keys=True), json.dumps({
             'T1': 'fold the towel in half with both arms',
             'T2': 'fold the towel in half with both arms, then fold it in thirds'}, sort_keys=True))
+
+
+class Towel300Demos(unittest.TestCase):
+    """300 x 300 수건 시험용 시연: 관문 범위, 관절 속도, 두 팔 간격, 접힌 결과."""
+
+    @classmethod
+    def setUpClass(cls):
+        with open(os.path.join(REPO, 'configs', 'dual_arm.example.yaml'), encoding='utf-8') as f:
+            cls.gate = yaml.safe_load(f)
+        rng = np.random.default_rng(0)
+        cls.eps = [(task, *towel300.episode(task, rng)) for task in ('T1', 'T2', 'T2')]
+
+    def test_within_gate_limits_and_speed(self):
+        limits, step = self.gate['limits'], self.gate['max_step']
+        for task, cmds, _, _, _ in self.eps:
+            speed = np.abs(np.diff(cmds, axis=0)).max(0) * towel300.FPS
+            for j in range(12):
+                joint = JOINTS[j % 6]
+                lo, hi = limits[joint]
+                self.assertTrue(lo <= cmds[:, j].min() and cmds[:, j].max() <= hi, f'{task} {j} {joint} 범위 밖')
+                # 관문 max_step은 100 Hz 한 스텝 상한이다. 초당으로 바꿔 비교한다.
+                self.assertLessEqual(speed[j], step[joint] * 100, f'{task} {j} {joint} {speed[j]:.2f} rad/s')
+
+    def test_arms_keep_guard_clearance(self):
+        from omx_collision_guard.distance import clearance
+        lay = towel300.LAYOUT
+        for task, cmds, _, seg, _ in self.eps:
+            q = cmds.astype(float)
+            gaps = [clearance(lay.arms['L'], q[i:i + 1, :6], lay.arms['R'], q[i:i + 1, 6:])[0] * 1000
+                    for i in range(0, len(q), 2)]
+            self.assertGreater(min(gaps), 20.0, f'{task} 두 팔 간격 {min(gaps):.1f} mm')
+
+    def test_no_own_base_contact_with_real_gripper(self):
+        from towel_layout import base_gap
+        for task, cmds, _, seg, _ in self.eps:
+            for i in range(0, len(cmds), 3):
+                for o in (0, 6):
+                    q = [float(v) for v in cmds[i, o:o + 6]]
+                    self.assertGreaterEqual(base_gap(q), 0, f'{task} {seg[i]} {o} 자기 베이스 충돌')
+
+    def test_towel_ends_folded(self):
+        for task, _, frames, seg, info in self.eps:
+            t = towel300.Towel(info['cx0'], info['n0'], info['cx'], info['n1'])
+            for f, name in zip(frames, seg):
+                t.step(f, name)
+            self.assertLess(abs(t.e - t.n), 10)                       # 먼 변이 가까운 변 위에
+            self.assertAlmostEqual(t.crease() - t.n, towel300.TOWEL / 2, delta=10)
+            self.assertLess(abs(t.L0 + t.R0) / 2, 5)                   # 당긴 뒤 가운데
+            if task == 'T2':
+                self.assertAlmostEqual(t.xl - t.L0, 2 * towel300.TOWEL / 3, delta=10)
+                self.assertAlmostEqual(t.R0 - t.xr, 2 * towel300.TOWEL / 3, delta=10)
 
 
 if __name__ == '__main__':

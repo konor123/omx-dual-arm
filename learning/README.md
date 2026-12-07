@@ -44,6 +44,17 @@ learning/.venv/bin/python learning/make_synthetic_dataset.py --root <저장소 �
 
 `PLAN.md` 3.5절 배치에서 두 팔이 먼 변을 당겨 반 접고(T1), T2면 한 팔씩 3단으로 접는 궤적과 위·옆 카메라 그림을 만든다. 수건 자리를 에피소드마다 ±20 mm, ±15 mm 흩뜨려 정책이 영상을 보게 한다. 관절 값은 근사 역기구학 값이라 **실제 팔로 보내지 않는다**. 관절 범위가 관문의 `limits` 안인지는 단위 시험이 본다.
 
+실제 시연을 Cyclo로 변환하면 카메라 키가 `observation.images.rgb.top`, `rgb.side`가 된다. `train.py`와 `offline_eval.py`는 이 키도 받고, 모델의 카메라 키는 `observation.images.top`, `side`로 둔다.
+
+리더 시연의 행동은 리더가 보낸 목표라서, 팔로워가 갈 수 없는 값(쉬는 자세의 2번 관절, 수건을 쥔 그리퍼)이 들어 있다. 이 값을 그대로 배운 정책의 목표는 정책 명령 관문에서 거부된다. 학습 전에 행동을 고친 데이터셋을 만든다.
+
+```bash
+learning/.venv/bin/python learning/clip_actions.py --dataset <데이터셋> --out <새 폴더> --limits configs/dual_arm.yaml
+learning/.venv/bin/python learning/fix_spread.py   --dataset <데이터셋> --out <새 폴더> --limits configs/dual_arm.yaml
+```
+
+`clip_actions.py`는 행동을 관문 `limits` 안쪽으로 자른다. `fix_spread.py`는 여기에 더해, 처음으로 두 손이 함께 쥔 구간에서 손끝 간격이 벌어지지 않게 두 팔의 1번 관절을 고친다. 과정과 결과는 `docs/towel-half-twice-real-2026-12-07.md`에 있다.
+
 ## 2. 학습
 
 ```bash
@@ -55,6 +66,7 @@ learning/.venv/bin/python learning/train.py smolvla --dataset <데이터셋> --o
 - `--val-episodes N`: 마지막 N개 에피소드를 학습에서 빼 둔다. `offline_eval.py`가 이것으로 평가한다.
 - 기본 스텝: ACT 60,000, SmolVLA 30,000. `--steps`, `--batch-size`로 바꾸고, 그 밖의 `lerobot-train` 인자는 `--` 뒤에 붙인다.
 - SmolVLA는 사전학습 모델의 카메라 이름(`camera1`, `camera2`)에 `top`, `side`를 맞춰 학습한다(`rename_map`). 빈 카메라는 넣지 않는다.
+- `--init-from <pretrained_model 폴더>`: 같은 정책의 체크포인트에서 시작해 미세조정한다. 정규화 통계는 새 데이터셋 값으로 바뀐다.
 - 중단된 학습 이어 하기: `learning/.venv/bin/lerobot-train --config_path=<모델 폴더>/checkpoints/last/pretrained_model/train_config.json --resume=true`
 
 ## 3. 오프라인 평가
@@ -88,7 +100,6 @@ Cyclo는 모델의 카메라 키가 모두 로봇 카메라(`top`, `side`)와 �
 
 ## 남은 확인
 
-- Cyclo 변환 결과의 state/action 성분 이름이 `left_joint1` … 인지(실제 녹화 첫 에피소드, `PLAN.md` 3단계 6번)
 - 학습 해상도(Cyclo 녹화 영상 크기)에서 SmolVLA 배치와 속도, ACT와 SmolVLA의 실제 팔 성공률 비교(4단계)
 - Cyclo 안에서 내보낸 SmolVLA를 LOAD하고 `top`·`side` 매칭이 되는지(이 PC에는 Cyclo가 아직 없다)
 
@@ -98,7 +109,12 @@ Cyclo는 모델의 카메라 키가 모두 로봇 카메라(`top`, `side`)와 �
 |---|---|
 | `omx_lerobot.py` | 특징 이름, 관절 순서 검사, 행동 나누기, 지시문, 정책별 학습 출발값 |
 | `make_synthetic_dataset.py` | 시험용 양팔 수건 개기 데이터셋 |
+| `make_towel300_dataset.py` | 300 × 300 mm 수건 시험용 데이터셋(당기기, 반 접기, 3단 접기). 관절 풀이는 `real_towel.py`도 쓴다 |
+| `real_towel.py` | 실제 팔: 위 카메라 보정, 수건 찾기, 스크립트 접기와 녹화, 잡기 시험, 충돌 방지 없이 자세 이동 |
+| `real_dataset.py` | `real_towel.py --record` 에피소드를 LeRobot v3.0으로(카메라 원본 크기) |
+| `clip_actions.py`, `fix_spread.py` | 리더 시연의 행동을 관문 범위로 자르기, 쥔 동안 손끝 간격 고치기 |
+| `sim_package.py` | 시뮬레이션용 기록: 배치, 팔 모델, 카메라 보정, 에피소드별 수건 자리, 명령 추종 |
 | `train.py` | 데이터셋 검사 + `lerobot-train` |
 | `offline_eval.py` | 학습에 쓰지 않은 에피소드로 열린 고리 평가 |
 | `export_cyclo.py` | Cyclo 추론용 체크포인트 내보내기 |
-| `test/test_learning.py` | 단위 시험 (`python3 -m unittest learning/test/test_learning.py`) |
+| `test/test_learning.py`, `test/test_real_towel.py` | 단위 시험 (`python3 -m unittest learning/test/test_learning.py learning/test/test_real_towel.py`) |

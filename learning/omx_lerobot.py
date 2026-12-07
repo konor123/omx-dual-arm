@@ -122,5 +122,20 @@ def train_command(
 
 
 def image_keys_for(features: Mapping[str, object]) -> list[str]:
-    """데이터셋 특징 중 카메라 키. top, side 순서."""
-    return [IMAGE_KEYS[c] for c in CAMERAS if IMAGE_KEYS[c] in features]
+    """데이터셋 특징 중 카메라 키. top, side 순서. Cyclo 변환은 observation.images.rgb.<카메라>로 적는다."""
+    out = []
+    for c in CAMERAS:
+        for key in (IMAGE_KEYS[c], cyclo_image_key(c)):
+            if key in features:
+                out.append(key)
+                break
+    return out
+
+
+def cyclo_image_key(camera: str) -> str:
+    return f'observation.images.rgb.{camera}'
+
+
+def canonical_rename(features: Mapping[str, object]) -> dict[str, str]:
+    """Cyclo 변환 카메라 키(rgb.top)를 학습·추론에서 쓰는 키(observation.images.top)로 바꾸는 rename_map."""
+    return {cyclo_image_key(c): IMAGE_KEYS[c] for c in CAMERAS if cyclo_image_key(c) in features}

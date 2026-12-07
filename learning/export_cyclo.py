@@ -37,7 +37,11 @@ def rename_plan(pre: dict) -> dict[str, str]:
     for step in pre.get('steps', []):
         if step.get('registry_name') == 'rename_observations_processor':
             for src, dst in (step.get('config', {}).get('rename_map') or {}).items():
-                plan[dst] = src
+                # SmolVLA(top -> camera1)는 되돌린다. Cyclo 변환 키를 로봇 카메라 키로 바꾼 것
+                # (rgb.top -> top)은 이미 로봇 카메라 이름이라 그대로 둔다.
+                if dst not in ROBOT_IMAGE_KEYS:
+                    cam = src.rsplit('.', 1)[-1]
+                    plan[dst] = IMAGE_KEYS[cam] if cam in IMAGE_KEYS else src
     return plan
 
 
