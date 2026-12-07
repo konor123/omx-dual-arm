@@ -7,6 +7,7 @@ import json
 import os
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -252,6 +253,81 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(self.s.cyclo_calls({'op': 'infer', 'action': 'stop'})[0]['command'], 'STOP_INFERENCE')
         fin = self.s.cyclo_calls({'op': 'infer', 'action': 'finish'})[0]
         self.assertEqual((fin['command'], fin['task']['task_type']), ('FINISH', 'inference'))
+
+    def inference(self):
+        """An Inference whose Cyclo calls are recorded in self.calls instead of sent."""
+        inf = self.s.Inference()
+        self.calls = []
+
+        def fake(calls):
+            self.calls.append([c['command'] for c in calls])
+            return {'success': True, 'message': '', 'results': []}
+        self.orig = self.s.run_calls
+        self.s.run_calls = fake
+        self.addCleanup(setattr, self.s, 'run_calls', self.orig)
+        self.s.CATALOG.value = [{'policy_id': 'lerobot:act', 'label': 'ACT', 'id': 'act', 'requires_instruction': False}]
+        self.addCleanup(setattr, self.s.CATALOG, 'value', None)
+        inf.running = staticmethod(lambda: True)
+        return inf
+
+    def test_inference_time_limit_stops_once(self):
+        inf = self.inference()
+        body = {'op': 'infer', 'action': 'start', 'model': self.checkpoint('limit_model'),
+                'policy_id': 'lerobot:act', 'mode': 'robot', 'limit_s': 0.2}
+        self.assertTrue(inf.run(body)['success'])
+        cur = inf.view()['current']
+        self.assertEqual((cur['limit_s'], cur['mode']), (0.2, 'robot'))
+        self.assertLessEqual(cur['remaining_s'], 0.2)
+        time.sleep(0.5)
+        self.assertEqual(self.calls, [['START_INFERENCE'], ['STOP_INFERENCE']])
+        view = inf.view()
+        self.assertIsNone(view['current'])
+        self.assertTrue(view['last_auto']['success'])
+
+    def test_inference_stop_cancels_the_limit(self):
+        inf = self.inference()
+        body = {'op': 'infer', 'action': 'start', 'model': self.checkpoint('limit_model2'),
+                'policy_id': 'lerobot:act', 'mode': 'simulation', 'limit_s': 0.2}
+        inf.run(body)
+        inf.run({'op': 'infer', 'action': 'stop'})
+        time.sleep(0.4)
+        self.assertEqual(self.calls, [['START_INFERENCE'], ['STOP_INFERENCE']])
+        self.assertIsNone(inf.view()['last_auto'])
+        inf.run(dict(body, limit_s=0))
+        self.assertIsNone(inf.view()['current']['remaining_s'])
+        for bad in (-1, 3601, 'x'):
+            with self.assertRaises(self.s.BadRequest):
+                inf.run(dict(body, limit_s=bad))
+
+    def test_inference_limit_skips_ended_run_and_survives_failed_stop(self):
+        inf = self.inference()
+        body = {'op': 'infer', 'action': 'start', 'model': self.checkpoint('limit_model3'),
+                'policy_id': 'lerobot:act', 'mode': 'robot', 'limit_s': 0.2}
+        inf.run(body)
+        inf.running = staticmethod(lambda: False)      # ended elsewhere before the limit
+        time.sleep(0.4)
+        self.assertEqual(self.calls, [['START_INFERENCE']])
+        self.assertIsNone(inf.view()['current'])
+        inf.running = staticmethod(lambda: True)
+        inf.run(body)
+        self.s.run_calls = lambda calls: {'success': False, 'message': 'x', 'results': []}
+        inf.run({'op': 'infer', 'action': 'stop'})
+        self.assertIsNotNone(inf.view()['current'])     # the limit stays as a backstop
+        self.s.run_calls = lambda calls: {'success': False, 'unknown': True, 'message': 'late', 'results': []}
+        inf.run(dict(body, limit_s=5))
+        self.assertEqual(inf.view()['current']['limit_s'], 5)
+        inf.clear()
+
+    def test_scan_models_reads_exported_folder(self):
+        d = self.ws / 'model' / 'lerobot' / 'exp_cyclo'
+        d.mkdir(parents=True)
+        (d / 'config.json').write_text(json.dumps({'type': 'act', 'input_features': {
+            'observation.state': {}, 'observation.images.top': {}, 'observation.images.side': {}}}))
+        (d / 'train_config.json').write_text(json.dumps({'policy': {'type': 'act'}, 'steps': 20000,
+                                                         'dataset': {'root': '/workspace/lerobot/real'}}))
+        m = {x['name']: x for x in self.s.scan_models()}['exp_cyclo']
+        self.assertEqual((m['exported'], m['steps'], m['dataset'], m['cameras']),
+                         ('/workspace/model/lerobot/exp_cyclo', 20000, '/workspace/lerobot/real', ['top', 'side']))
 
     def test_scan_recordings(self):
         raw = self.ws / 'rosbag2' / 'Task_9_scan_MCAP'

@@ -262,7 +262,19 @@ input.tiny { width: 64px; padding: 3px 6px; }
 .grid-rec { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 4px; }
 .grid-rec label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--text-2); }
 .grid-rec .span2 { grid-column: span 2; }
+.grid-rec .span4 { grid-column: 1 / -1; }
+.grid-rec .model-info { margin: -4px 0 2px; }
+.grid-rec .model-info .warn { color: var(--warn); }
 @media (max-width: 700px) { .grid-rec { grid-template-columns: 1fr 1fr; } }
+.inf-checks { list-style: none; margin: 0 0 12px; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 13px; }
+.inf-checks li::before { content: '○ '; color: var(--text-2); }
+.inf-checks li.ok::before { content: '✓ '; color: var(--good); }
+.inf-checks li.bad::before { content: '✕ '; color: var(--bad); }
+.inf-checks li.warn::before { content: '! '; color: var(--warn); }
+.inf-checks li.bad { color: var(--text); }
+.inf-live { margin-top: 12px; }
+.inf-live:empty { display: none; }
+.inf-live dd.bad { color: var(--bad); }
 .btn.rec { background: var(--bad); border-color: var(--bad); color: #fff; font-weight: 700; }
 .rec-buttons .btn { padding: 10px 18px; font-size: 15px; }
 kbd { font: 11px var(--mono); padding: 1px 5px; border-radius: 4px; border: 1px solid currentColor; opacity: .7; margin-left: 4px; }

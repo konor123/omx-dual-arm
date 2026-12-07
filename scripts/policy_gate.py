@@ -763,6 +763,18 @@ class StepPairer:
 
 POSE_ACTIVE_TOPIC = '/omx_pose/active'
 GATE_STATE_TOPIC = '/policy_gate/state'
+
+
+def trial_summary(record: dict[str, Any] | None, last_reject: str | None) -> dict[str, Any]:
+    """Counts of the running (or last) trial for the state topic: the panel shows why targets stop."""
+    if record is None:
+        return {}
+    return {
+        'trial_running': 'result' not in record,
+        'accepted': record['accepted'], 'rejected': record['rejected'],
+        'reject_reasons': dict(record['reject_reasons']), 'last_reject': last_reject,
+        'result': record.get('result'), 'stop_reason': record.get('stop_reason'),
+    }
 POSE_HOLD_OFF_S = 1.0
 TICK_S = 0.01
 STATE_PERIOD_S = 0.2
@@ -839,6 +851,8 @@ class GateNode:  # pragma: no cover - needs ROS and the Cyclo interfaces package
         self.pairer = StepPairer(self.settings['pair_window_s'])
         self.trial = 0
         self.record: dict[str, Any] | None = None
+        self.last_record: dict[str, Any] | None = None   # the trial that ended last, for the state topic
+        self.last_reject: str | None = None
         self.last_policy = -math.inf
         self.pose_until = -math.inf
         self.blocked_reason: str | None = None
@@ -969,6 +983,7 @@ class GateNode:  # pragma: no cover - needs ROS and the Cyclo interfaces package
             'trial': self.trial, 'start': self.wall(), 'accepted': 0, 'rejected': 0,
             'reject_reasons': {}, 'late_messages': 0, 'guard_events': [],
         }
+        self.last_reject = None
         self.log.info(f'Trial {self.trial} started. Reading the present pose of both followers again.')
         return True
 
@@ -977,6 +992,7 @@ class GateNode:  # pragma: no cover - needs ROS and the Cyclo interfaces package
             self.record['rejected'] += 1
             key = reason.split(':')[0]
             self.record['reject_reasons'][key] = self.record['reject_reasons'].get(key, 0) + 1
+        self.last_reject = reason
         self.say('reject', f'정책 목표를 두 팔 모두 보내지 않았습니다: {reason}')
 
     def send(self, arm: str, names: Sequence[str], positions: Sequence[float], when=None) -> None:
@@ -1086,6 +1102,7 @@ class GateNode:  # pragma: no cover - needs ROS and the Cyclo interfaces package
                     f.write(line + '\n')
             except OSError as error:
                 self.log.error(f'trial record not written: {error}')
+        self.last_record = self.record
         self.record = None
 
     @staticmethod
@@ -1101,6 +1118,7 @@ class GateNode:  # pragma: no cover - needs ROS and the Cyclo interfaces package
             'trial': self.trial,
             'pose_hold_off': self.now() < self.pose_until,
         }
+        state.update(trial_summary(self.record or self.last_record, self.last_reject))
         self.state_pub.publish(self.String(data=json.dumps(state, ensure_ascii=False)))
 
 
