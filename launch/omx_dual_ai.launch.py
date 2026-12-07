@@ -90,6 +90,10 @@ ALL_JOINTS = ARM_JOINTS + ['gripper_joint_1']
 STATE_WAIT = 30.0     # s the joint1 checks wait for joint states and the guard
 TIMEOUT_EXIT = (124, 137)       # timeout(1): limit reached; child killed after the grace time
 MOCK_FOLLOWER_GRIPPER = 0.3     # rad, mock followers' gripper_joint_1 unless mock_initial sets it
+# 0.1 V, Min Voltage Limit of every leader motor (XL330 factory value 35, lowest 31). A leader
+# board on USB power sags below 3.5 V while the trigger holds its spring, and the motors at the
+# end of the chain then latch an input voltage error and drop torque.
+LEADER_MIN_VOLTAGE = 32
 # Check points, as in omx_collision_guard.joint1
 BEFORE_START_POSE, BEFORE_LEADER, BEFORE_READY = 1, 2, 3
 
@@ -209,7 +213,8 @@ def parse_mock_initial(text, names):
 def robot_description(model, port_name, use_mock, initial=None):
     """Render the upstream URDF of one arm (model is omx_f or omx_l).
 
-    initial ({joint: rad}) sets where mock joints start.
+    initial ({joint: rad}) sets where mock joints start. Leader motors also get
+    LEADER_MIN_VOLTAGE as their Min Voltage Limit.
     """
     path = os.path.join(
         get_package_share_directory('open_manipulator_description'),
@@ -237,6 +242,12 @@ def robot_description(model, port_name, use_mock, initial=None):
         param.setAttribute('name', 'initial_value')
         param.appendChild(doc.createTextNode(repr(value)))
         found[0].appendChild(param)
+    if model == 'omx_l':
+        for gpio in doc.getElementsByTagName('gpio'):
+            param = doc.createElement('param')
+            param.setAttribute('name', 'Min Voltage Limit')
+            param.appendChild(doc.createTextNode(str(LEADER_MIN_VOLTAGE)))
+            gpio.appendChild(param)
     urdf = doc.toxml()
     if use_mock and REAL_PLUGIN in urdf:
         raise RuntimeError(f'{model}: mock hardware requested but {REAL_PLUGIN} is selected.')
