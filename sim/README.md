@@ -59,14 +59,14 @@
 
 ## 강화학습 (RL1·RL2)
 
-설계는 `docs/sim-training-report-2026-12-05.md` 5절, 진행 상황(중간 기록)은 `docs/sim-rl-wip-2026-12-07.md`에 있다. 결과 보고서는 RL1·RL2 비교 평가가 끝난 뒤 쓴다. 둘 다 "처음부터 배우는" 강화학습이 아니라 모방학습 위에 작게 붙이는 것이다. 시뮬레이션 한 시행이 이 PC(CPU 8개)에서 약 60–100초라, 시행 수가 수백~수천 회에 그치는 방법만 골랐다.
+설계는 `docs/sim-training-report-2026-12-05.md` 5절, 결과는 `docs/sim-rl-report-2026-12-08.md`, 진행 중의 기록은 `docs/sim-rl-wip-2026-12-07.md`에 있다. 2026-12-08 결과는 같은 30곳에서 ACT 단독 10/30, RL1 시연으로 학습한 ACT 6/30, ACT + RL2 1/30이었다. 강화학습 둘 다 통과를 늘리지 못했고, RL2는 보상 설계(큰 실패 줄이기를 15 mm 정밀도보다 크게 쳐 줌) 때문에 통과를 크게 떨어뜨렸다. 둘 다 "처음부터 배우는" 강화학습이 아니라 모방학습 위에 작게 붙이는 것이다. 시뮬레이션 한 시행이 이 PC(CPU 8개)에서 약 60–100초라, 시행 수가 수백~수천 회에 그치는 방법만 골랐다.
 
 ```bash
 # RL1: 스크립트 시연의 놓기 숫자 7개를 CEM으로 찾고, 그 숫자로 시연을 다시 모아 ACT를 학습
 ./omx sim rl1   --out sim/out/rl1 --iters 8 --pop 12 --seeds 6 --val-seeds 30 --workers 7
 ./omx sim eval  --expert --expert-params sim/out/rl1/best.json --trials 30 --workers 8 --out sim/out/eval_expert_rl1
 ./omx sim demo  --out sim/out/ds_rl1 --episodes 200 --seed 1000 --workers 7 --expert-params sim/out/rl1/best.json
-./omx sim train --dataset sim/out/ds_rl1 --out sim/out/act_rl1 --steps 30000 --batch 32 --save-freq 10000
+./omx sim train --dataset sim/out/ds_rl1 --out sim/out/act_rl1 --steps 30000 --batch 32 --save-freq 5000
 
 # RL2: ACT 위에 놓기 보정 잔차 정책을 학습하고, 정답 위치 / 영상 추정 위치로 평가
 ./omx sim rl2 train  --policy sim/out/act_tv2_b32/checkpoints/030000/pretrained_model --out sim/out/rl2 --workers 8
@@ -85,7 +85,8 @@
 - **RL2** (`omx_sim/residual.py`): ACT는 그대로 두고, 두 손이 집은 뒤(그리퍼가 열렸다 닫힘) 손끝이 둘 다 y 0.22 m 안으로 오면 한 번 보고 팔마다 손끝 x·y 보정(각 ±30 mm 안)을 정한다. 그 뒤 ACT의 목표 관절값마다 손끝을 그만큼 옮겨(같은 숙임·손목·그리퍼로 역기구학, 닿지 않으면 15°까지 더 숙임, 그래도 안 되면 ACT 값 그대로) 0.6초에 걸쳐 들인다. 옮긴 목표는 정책 명령 관문 → 충돌 방지 → 팔로워를 그대로 거친다. 관측은 먼 모서리 − 가까운 모서리(팔마다 x·y·z)와 손끝 − 가까운 모서리(팔마다 x·y) 10개다.
   - 결정이 시행마다 한 번이라 한 단계 문제(문맥 밴딧)다. 결정 전까지의 경로는 보정과 상관없으므로, 학습 자리마다 ACT를 결정 순간까지 한 번 돌려 시뮬레이션 상태를 저장(`TowelSim.snapshot`)하고, 거기서 보정만 바꾼 결말을 여러 번 돌린다(뽑은 보정 `k`개 + 보정 0 + 정책 평균). 정책은 가우스 MLP(10→64→64→4)이고, 같은 자리 결말들의 평균을 기준선으로 뺀 이점으로 PPO-clip 갱신을 한다(GRPO와 같은 묶음 기준선, 비평가 없음). 회마다 `ckpt.pt`, `policy.pt`를 남기므로 이어서 할 수 있다.
   - `rl2 train`은 결정 순간과 그 앞 7프레임의 카메라 영상과 정답 관측을 `vision/seed_*.npz`로 남긴다. `rl2 vision`은 이것으로 두 탑뷰 영상 → 관측 10개를 내는 ResNet18을 학습해(자리 15 %는 검증용으로 뗌) `--residual-obs image`에 쓴다. 실제 팔에서는 시뮬레이션 정답 위치가 없으므로 이 경로가 옮겨 갈 수 있는 쪽이다.
-- **평가 병렬**: `eval --workers N`은 시행을 N개 프로세스에 나눠 돌린다. 시행마다 시뮬레이션을 처음 상태로 돌려 시작하므로 결과는 한 프로세스로 돌릴 때와 같아야 한다(이전 평가와 같은지 아직 확인하지 않음, docs/sim-rl-wip-2026-12-07.md).
+- **평가 병렬**: `eval --workers N`은 시행을 N개 프로세스에 나눠 돌린다. 시행마다 시뮬레이션을 처음 상태로 돌려 시작하므로 결과는 한 프로세스로 돌릴 때와 같다(2026-12-08, ACT B 30곳을 `--workers 8`로 다시 돌려 12-06 직렬 평가와 판정·오차·단계가 모두 같음을 확인).
+- **끊겨도 이어 하기**: RL1 `state.json`, RL2 `ckpt.pt`는 회마다 임시 파일에 쓴 뒤 바꿔 넣는다. ACT 학습은 `--save-freq`의 체크포인트에서 lerobot `--resume=true --config_path=<출력>/checkpoints/last/pretrained_model/train_config.json`으로 잇는다(2026-12-08 확인). 첫 체크포인트 전에 끊기면 출력 폴더가 생기지 않으므로 처음부터 다시 한다.
 - 강화학습으로 얻은 숫자와 보정 정책은 천 물리를 실제 수건에 맞추기 전에는 실제 팔에 쓰지 않는다(5.4절).
 
 ## 카메라 설정 (`sim/cameras.yaml`)
