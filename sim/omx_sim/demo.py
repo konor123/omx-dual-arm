@@ -21,6 +21,11 @@ import numpy as np
 TASK = 'Fold the towel in half: lay the far edge on the near edge (T1)'
 
 
+def layout_name() -> str:
+    from .scene import layout_name as name
+    return name()
+
+
 def placement_for(seed: int, spread_mm: float, spread_deg: float):
     from .env import TowelPlacement
     rng = np.random.default_rng(seed)
@@ -69,7 +74,7 @@ def main(argv=None):
     from dataclasses import asdict
 
     from .record import open_dataset
-    from .scene import SceneConfig, default_cameras_file
+    from .scene import DEFAULT_LAYOUT_NAME, SceneConfig, default_cameras_file
 
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--out', required=True, help='dataset folder (created, or appended to)')
@@ -89,6 +94,12 @@ def main(argv=None):
     params = load_params(a.expert_params)
 
     max_trials = a.max_trials or 6 * a.episodes
+    old = os.path.join(a.out, 'meta_sim', 'demo_summary.json')
+    if os.path.isfile(old):          # appending: same work-table layout only
+        with open(old, encoding='utf-8') as f:
+            was = json.load(f).get('layout', DEFAULT_LAYOUT_NAME)
+        if was != layout_name():
+            raise SystemExit(f'{a.out}는 다른 배치("{was}")로 모은 데이터셋입니다. 지금 "{layout_name()}".')
     ds = open_dataset(a.out, SceneConfig(cameras_file=os.path.abspath(a.cameras), mesh_dir=None))
     meta_dir = os.path.join(a.out, 'meta_sim')
     os.makedirs(meta_dir, exist_ok=True)
@@ -130,7 +141,7 @@ def main(argv=None):
     elapsed = time.time() - t0
     summary = {'kept': kept, 'trials': tried, 'expert_pass': passed,
                'expert_pass_rate': round(passed / max(1, tried), 3), 'wall_s': round(elapsed, 1),
-               'workers': a.workers}
+               'workers': a.workers, 'layout': layout_name()}
     with open(os.path.join(meta_dir, 'demo_summary.json'), 'w', encoding='utf-8') as f:
         json.dump(summary, f, indent=2)
     print(json.dumps(summary, ensure_ascii=False))

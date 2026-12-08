@@ -42,6 +42,7 @@ import time
 import numpy as np
 
 from . import fold_check
+from .scene import DEFAULT_LAYOUT_NAME, layout_name
 
 OFFSET_MAX_MM = 30.0
 TRIGGER_Y_M = 0.22      # both fingertips nearer the operator than this (y, m) after grasping
@@ -383,6 +384,9 @@ def train(a):
     it0, history = 0, []
     if os.path.isfile(ck_path):
         ck = torch.load(ck_path, map_location=dev, weights_only=False)
+        was = ck.get('layout', DEFAULT_LAYOUT_NAME)
+        if was != layout_name():
+            raise SystemExit(f'{ck_path}는 다른 배치("{was}")의 학습입니다. 지금 "{layout_name()}".')
         net.load_state_dict(ck['net'])
         opt.load_state_dict(ck['opt'])
         it0, history = ck['iter'], ck['history']
@@ -422,6 +426,7 @@ def train(a):
                 h = {'iter': it, 'placements': len(outs), 'triggered': 0, 'wall_s': round(time.time() - t, 1)}
             history.append(h)
             save_atomic({'iter': it + 1, 'net': net.state_dict(), 'opt': opt.state_dict(), 'history': history,
+                         'layout': layout_name(),
                          'args': vars(a)}, ck_path)
             save_policy(net, os.path.join(a.out, 'policy.pt'), it + 1)
             print(json.dumps(h, ensure_ascii=False), flush=True)

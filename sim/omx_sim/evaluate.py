@@ -29,6 +29,7 @@ import numpy as np
 
 from . import REPO
 from .demo import placement_for
+from .scene import layout_name
 from dual_arm import ARMS, JOINTS  # noqa: E402
 import policy_gate  # noqa: E402
 
@@ -152,6 +153,19 @@ def build_parser():
     return ap
 
 
+def check_layout(dataset_root):
+    """Refuse to judge a policy on another work-table layout than the one its demos were recorded in."""
+    from .scene import DEFAULT_LAYOUT_NAME
+    path = os.path.join(dataset_root or '', 'meta_sim', 'demo_summary.json')
+    if not dataset_root or not os.path.isfile(path):
+        return
+    with open(path, encoding='utf-8') as f:
+        trained = json.load(f).get('layout', DEFAULT_LAYOUT_NAME)   # datasets before 12-08: default layout
+    if trained != layout_name():
+        raise SystemExit(f'배치가 다릅니다: 학습 시연 "{trained}", 지금 "{layout_name()}". '
+                         'OMX_SIM_LAYOUT을 학습 때와 같게 하세요.')
+
+
 class _Context:
     """Simulation, cameras, policy and residual of one process."""
 
@@ -189,6 +203,7 @@ class _Context:
                     fps = json.load(f)['fps']
                 if fps != cfg.fps:
                     raise SystemExit(f'학습 데이터 {fps} fps, 카메라 설정 {cfg.fps} fps. 같게 하세요.')
+            check_layout(root)
 
     def trial(self, i):
         from .demo import TASK
@@ -318,6 +333,7 @@ def main(argv=None):
         'stages': {k: sum(r.get('stage') == k for r in rows) for k in dict.fromkeys(r.get('stage') for r in rows)},
         'gate_config': os.path.relpath(gate_path, REPO), 'seeds': [a.seed, a.seed + a.trials - 1],
         'criterion': 'SPEC-400 half_fold: both moved corners within 15 mm, first frame grippers open and 50 mm away',
+        'layout': layout_name(),
     }
     if a.expert_params:
         summary['expert_params'] = os.path.abspath(a.expert_params)

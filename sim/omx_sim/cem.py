@@ -36,6 +36,7 @@ import time
 import numpy as np
 
 from .expert import DEFAULT_PARAMS, PARAM_SPACE
+from .scene import DEFAULT_LAYOUT_NAME, layout_name
 
 SEARCH_SEED = 20000
 VAL_SEED = 40000
@@ -150,10 +151,13 @@ def main(argv=None):
     if os.path.isfile(state_path):
         with open(state_path, encoding='utf-8') as f:
             st = json.load(f)
+        was = st.get('layout', DEFAULT_LAYOUT_NAME)
+        if was != layout_name():
+            raise SystemExit(f'{state_path}는 다른 배치("{was}")의 탐색입니다. 지금 "{layout_name()}".')
         print(f'이어서 합니다: {st["iter"]}회 끝난 상태', flush=True)
     else:
         st = {'iter': 0, 'mean': to_vec(DEFAULT_PARAMS).tolist(), 'std': ((hi - lo) * a.init_std).tolist(),
-              'history': [], 'names': list(PARAM_SPACE), 'args': vars(a)}
+              'history': [], 'names': list(PARAM_SPACE), 'args': vars(a), 'layout': layout_name()}
     log = open(os.path.join(a.out, 'trials.jsonl'), 'a', encoding='utf-8')
     t0 = time.time()
     with mp.get_context('spawn').Pool(a.workers) as pool:

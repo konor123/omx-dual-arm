@@ -97,8 +97,55 @@ CAMERA_NAMES = ('top', 'side')
 NAME_RE = r'^[a-z][a-z0-9_]*$'
 
 
+LAYOUT_KEYS = ('guard_file', 'cameras_file', 'towel_width', 'towel_depth', 'towel_near_y', 'towel_mass_g',
+               'leader_bases', 'mat_x', 'mat_y')
+
+
+def layout_file() -> str | None:
+    """The sim layout file named by OMX_SIM_LAYOUT (e.g. sim/layouts/real_270.yaml), or None."""
+    path = os.environ.get('OMX_SIM_LAYOUT')
+    if not path:
+        return None
+    return path if os.path.isabs(path) else os.path.join(REPO, path)
+
+
+def layout() -> dict:
+    """Work-table values of the OMX_SIM_LAYOUT file ({} without it). Paths are repo-relative.
+
+    Only the simulation reads it; the real arm's configs/guard.yaml is never written.
+    """
+    path = layout_file()
+    if path is None:
+        return {}
+    import yaml
+    with open(path, encoding='utf-8') as f:
+        doc = yaml.safe_load(f) or {}
+    unknown = set(doc) - set(LAYOUT_KEYS) - {'name'}
+    if unknown:
+        raise ValueError(f'{path}: unknown keys {sorted(unknown)}')
+    for k in ('guard_file', 'cameras_file'):
+        if k in doc and not os.path.isabs(doc[k]):
+            doc[k] = os.path.join(REPO, doc[k])
+    for k in ('leader_bases', 'mat_x', 'mat_y'):
+        if k in doc:
+            doc[k] = tuple(tuple(float(v) for v in x) if isinstance(x, (list, tuple)) else float(x) for x in doc[k])
+    return doc
+
+
+DEFAULT_LAYOUT_NAME = 'default (configs/guard*.yaml, sim/cameras.yaml, towel 300 x 200 mm)'
+
+
+def layout_name() -> str:
+    return layout().get('name', DEFAULT_LAYOUT_NAME)
+
+
+def _from_layout(key, default):
+    return lambda: layout().get(key, default)
+
+
 def default_cameras_file() -> str:
-    return os.environ.get('OMX_SIM_CAMERAS') or os.path.join(REPO, 'sim', 'cameras.yaml')
+    return (os.environ.get('OMX_SIM_CAMERAS') or layout().get('cameras_file')
+            or os.path.join(REPO, 'sim', 'cameras.yaml'))
 
 
 @dataclass
@@ -160,25 +207,31 @@ def load_cameras(path: str | None = None):
 
 
 def default_guard_file() -> str:
+    if layout().get('guard_file'):
+        return layout()['guard_file']
     real = os.path.join(REPO, 'configs', 'guard.yaml')
     return real if os.path.isfile(real) else os.path.join(REPO, 'configs', 'guard.example.yaml')
 
 
 @dataclass
 class SceneConfig:
-    """Work-table values. Lengths in mm like PLAN.md and TODOs.md ('현장에서 정할 값')."""
+    """Work-table values. Lengths in mm like PLAN.md and TODOs.md ('현장에서 정할 값').
+
+    The defaults are the 300 mm layout of the 12-05/12-06 runs; OMX_SIM_LAYOUT replaces
+    the LAYOUT_KEYS values (sim/layouts/real_270.yaml: the PLAN.md 3.5 layout).
+    """
     guard_file: str = field(default_factory=default_guard_file)
-    towel_width: float = 300.0          # X
-    towel_depth: float = 200.0          # Y
-    towel_near_y: float = 150.0         # near edge, in front of the joint-1 axes
-    towel_mass_g: float = 24.0          # 300 x 200 mm at 400 g/m^2 (PLAN.md 3.2)
-    cloth_spacing: float = 12.5         # mm between flex vertices
+    towel_width: float = field(default_factory=_from_layout('towel_width', 300.0))      # X
+    towel_depth: float = field(default_factory=_from_layout('towel_depth', 200.0))      # Y
+    towel_near_y: float = field(default_factory=_from_layout('towel_near_y', 150.0))    # near edge
+    towel_mass_g: float = field(default_factory=_from_layout('towel_mass_g', 24.0))     # 400 g/m^2 (PLAN.md 3.2)
+    cloth_spacing: float = 12.5         # mm between flex vertices along X (Y: depth split evenly, towel_spacing_y)
     cloth_radius: float = 2.0           # mm, half the simulated thickness (4 mm)
     cloth_selfcollide: str = 'auto'     # 'none' is faster but the folded layer sinks through the lower one
-    leader_bases: tuple = ((-200.0, -500.0, 0.0), (200.0, -500.0, 0.0))
+    leader_bases: tuple = field(default_factory=_from_layout('leader_bases', ((-200.0, -500.0, 0.0), (200.0, -500.0, 0.0))))
     cameras_file: str = field(default_factory=default_cameras_file)   # sim/cameras.yaml
-    mat_x: tuple = (-250.0, 250.0)
-    mat_y: tuple = (80.0, 450.0)
+    mat_x: tuple = field(default_factory=_from_layout('mat_x', (-250.0, 250.0)))
+    mat_y: tuple = field(default_factory=_from_layout('mat_y', (80.0, 450.0)))
     mat_thickness: float = 5.0
     timestep: float = 0.002
     finger_friction: float = 1.5
@@ -203,6 +256,16 @@ class SceneConfig:
         nx = int(round(self.towel_width / self.cloth_spacing)) + 1
         ny = int(round(self.towel_depth / self.cloth_spacing)) + 1
         return nx, ny
+
+    @property
+    def towel_spacing_x(self) -> float:
+        """mm between vertices along X, so the grid spans exactly towel_width."""
+        return self.towel_width / (self.grid()[0] - 1)
+
+    @property
+    def towel_spacing_y(self) -> float:
+        """mm between vertices along Y (215 mm: 17 cells of 12.65 mm; 200 mm: 12.5 mm as before)."""
+        return self.towel_depth / (self.grid()[1] - 1)
 
 
 def _v(x):
@@ -354,7 +417,8 @@ class _Builder:
             from omx_collision_guard.model import base_transform
             for arm, base in zip(ARMS, cfg.leader_bases):
                 self.arm(f'leader_{arm}', base_transform(np.array(base) * mm, 90.0), leader=True)
-        o.append(f'<flexcomp name="towel" type="grid" dim="2" count="{nx} {ny} 1" spacing="{sp} {sp} {sp}" '
+        sx, sy = cfg.towel_spacing_x * mm, cfg.towel_spacing_y * mm    # equal to sp for 300 x 200 mm
+        o.append(f'<flexcomp name="towel" type="grid" dim="2" count="{nx} {ny} 1" spacing="{sx} {sy} {sp}" '
                  f'pos="{_v(towel_c)}" radius="{cfg.cloth_radius * mm}" mass="{cfg.towel_mass_g / 1000}" '
                  'rgba="0.98 0.80 0.15 1">'
                  f'<contact condim="4" friction="{cfg.towel_friction} 0.005 0.0001" solref="0.004 1" '
