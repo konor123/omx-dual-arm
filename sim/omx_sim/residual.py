@@ -421,18 +421,25 @@ def train(a):
             else:
                 h = {'iter': it, 'placements': len(outs), 'triggered': 0, 'wall_s': round(time.time() - t, 1)}
             history.append(h)
-            torch.save({'iter': it + 1, 'net': net.state_dict(), 'opt': opt.state_dict(), 'history': history,
-                        'args': vars(a)}, ck_path)
+            save_atomic({'iter': it + 1, 'net': net.state_dict(), 'opt': opt.state_dict(), 'history': history,
+                         'args': vars(a)}, ck_path)
             save_policy(net, os.path.join(a.out, 'policy.pt'), it + 1)
             print(json.dumps(h, ensure_ascii=False), flush=True)
     return 0
 
 
-def save_policy(net, path, iters):
+def save_atomic(obj, path):
+    """torch.save to a temporary file, then rename: a power cut never leaves a half-written file."""
     import torch
-    torch.save({'net': {k: v.detach().cpu() for k, v in net.state_dict().items()}, 'iters': iters,
-                'offset_max_mm': OFFSET_MAX_MM, 'trigger_y_m': TRIGGER_Y_M, 'ramp_s': RAMP_S,
-                'obs_names': OBS_NAMES}, path)
+    tmp = path + '.tmp'
+    torch.save(obj, tmp)
+    os.replace(tmp, path)
+
+
+def save_policy(net, path, iters):
+    save_atomic({'net': {k: v.detach().cpu() for k, v in net.state_dict().items()}, 'iters': iters,
+                 'offset_max_mm': OFFSET_MAX_MM, 'trigger_y_m': TRIGGER_Y_M, 'ramp_s': RAMP_S,
+                 'obs_names': OBS_NAMES}, path)
 
 
 def train_vision(a):

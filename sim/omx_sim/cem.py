@@ -123,6 +123,13 @@ def run_jobs(pool, jobs, log):
     return out
 
 
+def save_state(st: dict, path: str):
+    """Write to a temporary file, then rename: a power cut never leaves a half-written state."""
+    with open(path + '.tmp', 'w', encoding='utf-8') as f:
+        json.dump(st, f, indent=1)
+    os.replace(path + '.tmp', path)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--out', required=True)
@@ -169,8 +176,7 @@ def main(argv=None):
                                   'scores': [round(float(x), 3) for x in scores], 'passes': passes,
                                   'mean': to_params(mean), 'wall_s': round(time.time() - t, 1)})
             st.update(iter=it + 1, mean=new_mean.tolist(), std=new_std.tolist())
-            with open(state_path, 'w', encoding='utf-8') as f:
-                json.dump(st, f, indent=1)
+            save_state(st, state_path)
             print(f'[{it + 1}/{a.iters}] 평균 매개변수 점수 {scores[0]:.2f} (통과 {passes[0]}/{a.seeds}), '
                   f'가장 좋은 후보 {scores[best]:.2f} (통과 {passes[best]}/{a.seeds}), {time.time() - t:.0f} s', flush=True)
             print('    다음 평균', to_params(new_mean), flush=True)
@@ -188,8 +194,7 @@ def main(argv=None):
                             'median_worse_corner_mm': round(float(np.median(errs)), 1),
                             'infeasible': sum(r[1]['stage'] == 'expert_infeasible' for r in rows)}
             st['validation'] = {'seeds': [seeds[0], seeds[-1]], **val}
-            with open(state_path, 'w', encoding='utf-8') as f:
-                json.dump(st, f, indent=1)
+            save_state(st, state_path)
     v = st['validation']
     pick = 'found' if v['found']['mean_reward'] > v['default']['mean_reward'] else 'default'
     best = {'params': to_params(st['mean']) if pick == 'found' else dict(DEFAULT_PARAMS), 'picked': pick,
