@@ -1,0 +1,27 @@
+{
+  "source": "expert",
+  "n_action_steps": null,
+  "trials": 30,
+  "half_fold_pass": 21,
+  "pass_rate": 0.7,
+  "wilson95": [
+    0.521,
+    0.833
+  ],
+  "median_worse_corner_mm": 8.8,
+  "median_far_over_near": 0.335,
+  "released": 30,
+  "guard_stops": 0,
+  "stages": {
+    "pass": 21,
+    "place": 8,
+    "off_mat": 1
+  },
+  "gate_config": "configs/dual_arm.example.yaml",
+  "seeds": [
+    50000,
+    50029
+  ],
+  "criterion": "SPEC-400 half_fold: both moved corners within 15 mm, first frame grippers open and 50 mm away",
+  "expert_params": "sim/out/rl1/best.json"
+}
