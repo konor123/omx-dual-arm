@@ -10,7 +10,7 @@
 
 숫자는 모두 이번(2026-12-06 – 12-09)에 이 PC에서 돌린 실행에서 나온 것이다. 어림이나 가정은 그렇다고 적었다.
 
-- 자세한 실행 기록: `docs/sim-rl-report-2026-12-08.md`(300 mm), `docs/sim-results/2026-12-08-layout270/progress.md`(270 mm), 결과는 이 문서 5절
+- 자세한 실행 기록: `docs/sim-rl-report-2026-12-08.md`(300 mm), `sim/results/2026-12-08-layout270/progress.md`(270 mm), 결과는 이 문서 5절
 - 명령 설명서: `sim/README.md`
 
 ---
@@ -188,7 +188,7 @@ export OMX_SIM_LAYOUT=sim/layouts/real_270.yaml   # 빼면 지난번의 300 mm �
 | 9 | ACT + RL2 평가 | `./omx sim eval --policy <ACT> --residual sim/out/l270/rl2/policy.pt [--residual-obs image --vision sim/out/l270/rl2/vision.pt] --trials 30 --workers 8 --out ...` |
 | 10 | 한 표로 비교 | `./omx sim compare --seeds 50000 50029 이름=평가폴더 ...` |
 
-- 1–10을 한 번에 돌리고, 끊겨도 이어 하게 만든 스크립트를 `docs/sim-results/2026-12-08-layout270/pipeline_270.sh`에 복사해 두었다. `sim/out/`에 두고 `tmux new-session -d -s r270 'bash sim/out/pipeline_270.sh'`로 띄운다. 다시 실행하면 끝난 단계는 건너뛴다.
+- 1–10을 한 번에 돌리고, 끊겨도 이어 하게 만든 스크립트를 `sim/results/2026-12-08-layout270/pipeline_270.sh`에 복사해 두었다. `sim/out/`에 두고 `tmux new-session -d -s r270 'bash sim/out/pipeline_270.sh'`로 띄운다. 다시 실행하면 끝난 단계는 건너뛴다.
 - 오래 걸리는 학습은 꼭 체크포인트를 남긴다. ACT는 `--save-freq 5000`으로 5K마다 남기고, RL1은 `state.json`, RL2는 `ckpt.pt`를 회마다 남긴다.
   - 12-08 새벽에 PC가 꺼졌을 때, 첫 체크포인트(10K) 전이던 ACT 학습은 처음부터 다시 해야 했다.
   - 이어 할 때는 lerobot의 `--resume=true --config_path=<출력>/checkpoints/last/pretrained_model/train_config.json`을 준다.
@@ -381,7 +381,7 @@ RL1 숫자와 RL2 정책은 천 물리를 실제 수건에 맞추기 전에는 �
 
 ## 부록: 결과 파일
 
-- 300 mm: `docs/sim-results/2026-12-08-layout300/` (평가별 `trials.csv`·`summary.json`, RL1·RL2 기록)
-- 270 mm: `docs/sim-results/2026-12-08-layout270/` (같은 구성, `progress.md`에 시각별 진행, `pipeline_270.sh`)
+- 300 mm: `sim/results/2026-12-08-layout300/` (평가별 `trials.csv`·`summary.json`, RL1·RL2 기록)
+- 270 mm: `sim/results/2026-12-08-layout270/` (같은 구성, `progress.md`에 시각별 진행, `pipeline_270.sh`)
 - 5.4절의 추가 확인(seed 30000·60000 묶음)의 평가 폴더는 `sim/out/l270/check_trainseeds_*`, `check_60k_*`(커밋하지 않음)이고, 표는 이 문서에 있다.
 - 체크포인트와 데이터셋은 커밋하지 않았다. demyank-2024의 `sim/out/`(300 mm)과 `sim/out/l270/`(270 mm)에 있다.

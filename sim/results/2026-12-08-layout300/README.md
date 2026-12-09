@@ -18,4 +18,4 @@
 | `demo_ds_*_summary.json` | 시연 수집 요약 |
 | `compare_50000_*.md` | `./omx sim compare` 출력 |
 
-`trials.csv`는 `./omx sim compare name=docs/sim-results/2026-12-08-layout300/<폴더>`로 다시 표로 만들 수 있다.
+`trials.csv`는 `./omx sim compare name=sim/results/2026-12-08-layout300/<폴더>`로 다시 표로 만들 수 있다.
