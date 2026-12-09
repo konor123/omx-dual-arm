@@ -23,7 +23,7 @@ import time
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from omx_lerobot import ACTION_KEY, DUAL_JOINTS, STATE_KEY, IMAGE_KEYS  # noqa: E402
+from omx_lerobot import ACTION_KEY, DUAL_JOINTS, IMAGE_KEYS, STATE_KEY, cyclo_image_key  # noqa: E402
 
 
 def held_out_episodes(model_dir: str, total: int) -> list[int]:
@@ -89,9 +89,11 @@ def main(argv=None) -> int:
             if a.seed is not None:
                 torch.manual_seed(a.seed + ep)
         obs = {STATE_KEY: item[STATE_KEY], 'task': item['task']}
-        for key in IMAGE_KEYS.values():
-            if key in item:
-                obs[key] = item[key]
+        for cam, key in IMAGE_KEYS.items():
+            for src in (key, cyclo_image_key(cam)):      # Cyclo 변환 데이터셋은 rgb.<카메라>
+                if src in item:
+                    obs[key] = item[src]
+                    break
         t0 = time.perf_counter()
         with torch.inference_mode():
             action = post(policy.select_action(pre(obs)))

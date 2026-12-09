@@ -19,7 +19,8 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from omx_lerobot import ACTION_KEY, PRESETS, STATE_KEY, check_feature_names, image_keys_for, train_command  # noqa: E402
+from omx_lerobot import (ACTION_KEY, IMAGE_KEYS, PRESETS, STATE_KEY, canonical_rename, check_feature_names,  # noqa: E402
+                         image_keys_for, train_command)
 
 # SmolVLA 사전학습 모델의 카메라 이름(camera1~3)에 우리 카메라를 맞춘다. camera3은 비워 두고 빈 카메라도 넣지 않는다:
 # Cyclo는 모델의 카메라 키가 모두 로봇 카메라와 맞아야 하므로, 학습 뒤 export_cyclo.py가 이름만 top/side로 되돌린다.
@@ -66,6 +67,7 @@ def main(argv=None) -> int:
     ap.add_argument('--wandb', action='store_true', help='Weights & Biases에 학습 곡선을 남긴다')
     ap.add_argument('--val-episodes', type=int, default=0,
                     help='마지막 N개 에피소드를 학습에서 빼 둔다(offline_eval.py가 이것으로 평가한다)')
+    ap.add_argument('--init-from', help='이 체크포인트(pretrained_model 폴더)에서 시작해 미세조정한다')
     ap.add_argument('--dry-run', action='store_true')
     a = ap.parse_args(argv)
 
@@ -78,10 +80,17 @@ def main(argv=None) -> int:
         extra = [f'--dataset.episodes={list(range(total - a.val_episodes))}'.replace(' ', '')] + extra
     if a.policy == 'smolvla':
         cams = image_keys_for(info['features'])
-        rename = {k: v for k, v in SMOLVLA_RENAME.items() if k in cams}
+        rename = {k: SMOLVLA_RENAME[IMAGE_KEYS[k.rsplit('.', 1)[-1]]] for k in cams
+                  if IMAGE_KEYS[k.rsplit('.', 1)[-1]] in SMOLVLA_RENAME}
         extra = [f'--rename_map={json.dumps(rename)}', '--policy.empty_cameras=0'] + extra
+    elif canonical_rename(info['features']):
+        # Cyclo 변환 데이터셋(rgb.top)도 모델의 카메라 키는 observation.images.top 으로 둔다
+        extra = [f'--rename_map={json.dumps(canonical_rename(info["features"]))}'] + extra
     cmd = train_command(a.policy, os.path.abspath(a.dataset), os.path.abspath(a.output),
                         steps=a.steps, batch_size=a.batch_size, extra=extra, wandb=a.wandb)
+    if a.init_from:
+        # 같은 정책의 체크포인트에서 이어 배운다(미세조정). 정규화 통계는 새 데이터셋 값으로 바뀐다.
+        cmd = [f'--policy.path={os.path.abspath(a.init_from)}' if c.startswith('--policy.type=') else c for c in cmd]
     bindir = os.path.dirname(sys.executable)
     cmd[0] = os.path.join(bindir, cmd[0]) if os.path.exists(os.path.join(bindir, cmd[0])) else cmd[0]
     print('$ ' + ' '.join(shlex.quote(c) for c in cmd), flush=True)

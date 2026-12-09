@@ -705,6 +705,12 @@ def read_json(path):
         return None
 
 
+def model_cameras(cfg):
+    """Camera names a policy reads, from the image keys of its config.json input features."""
+    feats = cfg.get('input_features') or {}
+    return [k[len('observation.images.'):] for k in feats if k.startswith('observation.images.')]
+
+
 def scan_models():
     root = WORKSPACE / 'model' / 'lerobot'
     out = []
@@ -721,7 +727,9 @@ def scan_models():
                 if (pm / 'config.json').exists():
                     cks.append({'name': ck.name, 'path': container_path(pm)})
         policy, dataset, steps = None, None, None
-        cfg = read_json((d / 'checkpoints' / 'last' / 'pretrained_model' / 'train_config.json'))
+        last = d / 'checkpoints' / 'last' / 'pretrained_model'
+        # An exported model keeps the train_config.json of the checkpoint it came from.
+        cfg = read_json(last / 'train_config.json') or read_json(d / 'train_config.json')
         if cfg:
             policy = (cfg.get('policy') or {}).get('type')
             dataset = (cfg.get('dataset') or {}).get('root')
@@ -733,7 +741,9 @@ def scan_models():
             exported = container_path(d)
         if not cks and not exported:
             continue
+        model_cfg = read_json(d / 'config.json') or read_json(last / 'config.json') or {}
         out.append({'name': d.name, 'policy': policy, 'dataset': dataset, 'steps': steps,
+                    'cameras': model_cameras(model_cfg),
                     'checkpoints': cks, 'exported': exported, 'mtime': d.stat().st_mtime})
     return out
 
@@ -1031,7 +1041,7 @@ class Handler(BaseHTTPRequestHandler):
                     'bringup': st['cyclo_bringup'], 'agent': AGENT.state() if st['agent'] else None,
                     'agent_note': AGENT.note, 'recordings': scan_recordings(), 'models': scan_models(),
                     'policies': CATALOG.get() if st['cyclo_container'] else [], 'worker': worker,
-                    'tasks': omx_lerobot.TASKS, 'record': self.record_view(),
+                    'tasks': omx_lerobot.TASKS, 'record': self.record_view(), 'infer': INFER.view(),
                 })
             self.send_json({'error': '없는 주소입니다.'}, 404)
         except BadRequest as exc:
@@ -1323,6 +1333,102 @@ class Recorder:
 RECORDER = Recorder()
 
 
+class Inference:
+    """Inference started from the panel: when it began and the time limit after which the server stops it.
+
+    The limit is a server timer, so it holds when the page is closed. A stop, unload or new start replaces it.
+    """
+
+    MAX_S = 3600
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.timer = None
+        self.seq = 0
+        self.current = None      # {'started', 'limit_s', 'mode', 'model'}
+        self.last_auto = None    # {'at', 'success', 'message'} of the last time-limit stop
+
+    @staticmethod
+    def limit(body):
+        try:
+            value = float(body.get('limit_s') or 0)
+        except (TypeError, ValueError):
+            raise BadRequest('자동 정지 시간은 숫자입니다.') from None
+        if not 0 <= value <= Inference.MAX_S:
+            raise BadRequest(f'자동 정지 시간은 0부터 {Inference.MAX_S}초까지입니다(0은 끄지 않음).')
+        return value
+
+    def run(self, body):
+        action = body.get('action')
+        limit = self.limit(body) if action in ('start', 'resume') else 0
+        calls = cyclo_calls(body)
+        out = run_calls(calls)
+        if action in ('stop', 'finish') and out['success']:
+            self.clear()     # a failed stop keeps the time limit as a backstop
+        # A start whose answer did not come in time may still have started: keep the limit then too.
+        if action in ('start', 'resume') and (out['success'] or out.get('unknown')):
+            self.begin(limit, body.get('mode'), body.get('model'))
+        return out
+
+    def begin(self, limit, mode, model):
+        with self.lock:
+            self.seq += 1
+            if self.timer:
+                self.timer.cancel()
+            self.timer = None
+            self.current = {'started': time.time(), 'limit_s': limit, 'mode': mode, 'model': model}
+            self.last_auto = None
+            if limit:
+                self.timer = threading.Timer(limit, self.auto_stop, args=(self.seq,))
+                self.timer.daemon = True
+                self.timer.start()
+
+    def clear(self):
+        with self.lock:
+            self.seq += 1
+            if self.timer:
+                self.timer.cancel()
+            self.timer = None
+            self.current = None
+
+    @staticmethod
+    def running():
+        """Whether Cyclo reports inference loading, running or syncing; None when it cannot be read."""
+        state = AGENT.state()
+        inf = (state or {}).get('inference')
+        return None if not inf else inf.get('inference_phase') in (1, 2, 4)
+
+    def auto_stop(self, seq):
+        with self.lock:
+            if seq != self.seq:
+                return
+            self.timer = None
+        # Inference that already ended (gate stop, Cyclo screen, stop all) gets no STOP: it could pause
+        # a run started elsewhere since.
+        if self.running() is False:
+            with self.lock:
+                if seq == self.seq:
+                    self.current = None
+            return
+        out = run_calls(cyclo_calls({'op': 'infer', 'action': 'stop'}))
+        with self.lock:
+            self.last_auto = {'at': time.time(), 'success': out['success'], 'message': out.get('message', '')}
+            if seq == self.seq:
+                self.current = None
+
+    def view(self):
+        cur = self.current
+        now = time.time()
+        if cur:
+            cur = dict(cur, elapsed_s=round(now - cur['started'], 1),
+                       remaining_s=round(max(0.0, cur['started'] + cur['limit_s'] - now), 1) if cur['limit_s'] else None)
+        last = dict(self.last_auto, ago_s=round(now - self.last_auto['at'], 1)) if self.last_auto else None
+        return {'current': cur, 'last_auto': last}
+
+
+INFER = Inference()
+
+
 def cyclo_run(body):
     """Runs the agent calls for a page request in order, stopping at the first that is not done."""
     if body.get('op') == 'worker':
@@ -1334,6 +1440,8 @@ def cyclo_run(body):
     st = STATUS.get()
     if not st['agent']:
         raise Busy('Cyclo가 켜져 있지 않습니다. 켜기에서 "Cyclo(녹화·추론) 켜기"를 고르고 켜세요.')
+    if body.get('op') == 'infer':
+        return INFER.run(body)
     if body.get('op') == 'record':
         task = record_task(body.get('task'))
         action = body.get('action')

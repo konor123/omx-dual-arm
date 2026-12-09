@@ -734,13 +734,117 @@ async function recDiscard(index) {
   refreshCyclo();
 }
 
+// Exported models first (newest first): Cyclo reads their camera names. Raw checkpoints come after, marked.
 function modelOptions() {
+  const models = ((S.cy && S.cy.models) || []).slice().sort((a, b) => (b.mtime || 0) - (a.mtime || 0));
   const out = [];
-  for (const m of (S.cy && S.cy.models) || []) {
-    if (m.exported) out.push({ value: m.exported, label: `${m.name} (내보낸 모델)`, policy: m.policy });
-    for (const c of m.checkpoints.slice().reverse()) out.push({ value: c.path, label: `${m.name} / ${c.name}`, policy: m.policy });
+  for (const m of models) if (m.exported) out.push({ value: m.exported, label: m.name, group: 'exported', m });
+  for (const m of models) {
+    for (const c of m.checkpoints.slice().reverse()) out.push({ value: c.path, label: `${m.name} / ${c.name}`, group: 'checkpoint', m });
   }
   return out;
+}
+
+const I = { pick: '' };   // a model chosen on the learning tab, selected once it is listed
+
+function fillModels(sel, options, preferred) {
+  const key = JSON.stringify(options.map((o) => [o.value, o.group]));
+  if (sel.dataset.key === key) return;
+  const old = sel.value;
+  sel.dataset.key = key;
+  const group = (g, label) => {
+    const opts = options.filter((o) => o.group === g);
+    return opts.length ? `<optgroup label="${label}">${opts.map((o) => `<option value="${esc(o.value)}">${esc(o.label)}</option>`).join('')}</optgroup>` : '';
+  };
+  sel.innerHTML = (group('exported', '내보낸 모델') + group('checkpoint', '체크포인트 (내보내기 전)')) || '<option value="">없음</option>';
+  const has = (v) => v && options.some((o) => o.value === v);
+  sel.value = [old, preferred].find(has) || (options[0] || {}).value || '';
+}
+
+function liveCameras() {
+  return ((S.live && S.live.camera_names) || (S.info && (S.info.cameras || []).map((c) => c.name || c)) || []).filter(Boolean);
+}
+
+function modelInfo(opt) {
+  if (!opt) return '';
+  const m = opt.m;
+  const parts = [];
+  if (m.dataset) parts.push(`데이터 ${esc(String(m.dataset).split('/').filter(Boolean).pop())}`);
+  if (m.steps) parts.push(`${m.steps.toLocaleString()} 스텝`);
+  if (m.cameras && m.cameras.length) parts.push(`카메라 ${esc(m.cameras.join(', '))}`);
+  if (m.mtime) parts.push(`만든 때 ${fmtTime(m.mtime)}`);
+  const warn = [];
+  if (opt.group === 'checkpoint') warn.push('내보내기 전 체크포인트입니다. Cyclo의 카메라 이름과 맞지 않으면 불러오기에서 실패합니다. 학습 탭의 내보내기를 먼저 합니다.');
+  const cams = liveCameras();
+  if (m.cameras && m.cameras.length && cams.length && m.cameras.some((c) => !cams.includes(c))) {
+    warn.push(`모델이 읽는 카메라(${esc(m.cameras.join(', '))}) 가운데 지금 켜진 카메라(${esc(cams.join(', '))})에 없는 것이 있습니다.`);
+  }
+  return parts.join(' · ') + warn.map((w) => `<br><span class="warn">${w}</span>`).join('');
+}
+
+// What inference needs, in the order it is set up. Each item: [label, 'ok' | 'bad' | 'warn', hint].
+function inferChecks() {
+  const st = S.status || {};
+  const env = st.start_env || {};
+  const sets = (env.SETS || '').split(',').filter(Boolean);
+  const w = S.cy && S.cy.worker;
+  const out = [];
+  out.push(['팔 켜짐', st.arms_up ? 'ok' : 'bad', '켜기에서 팔을 켭니다.']);
+  out.push(['팔로워만', st.arms_up && env.LEADER === '0' ? 'ok' : 'bad', '켜기에서 "팔로워만"을 고르고 켭니다(리더가 연결돼 있으면 추론하지 않습니다).']);
+  out.push(['Cyclo', cycloReady() ? 'ok' : 'bad', '켜기에서 "Cyclo(녹화·추론) 켜기"를 고르고 켭니다.']);
+  out.push(['LeRobot worker', w && w.container_state === 'running' ? 'ok' : 'bad', '아래 "worker 켜기"를 누릅니다.']);
+  if (sets.length > 1) {
+    const robot = ($('input[name="inf-mode"]:checked') || {}).value === 'robot';
+    out.push([st.gate ? '정책 관문' : '정책 관문 꺼짐', st.gate ? 'ok' : robot ? 'bad' : 'warn', '두 세트는 정책 관문을 거쳐 팔로 갑니다. 관문이 꺼져 있으면 목표가 팔에 닿지 않습니다.']);
+    out.push([st.guard ? '충돌 방지' : '충돌 방지 꺼짐', st.guard ? 'ok' : 'warn', '두 팔이 부딪혀도 막지 않습니다. 켜려면 "충돌 방지"를 고르고 다시 켭니다.']);
+  }
+  return out;
+}
+
+function gateView() {
+  const g = S.live && S.live.topics && S.live.topics.gate;
+  return g && g.data && typeof g.data === 'object' ? g : null;
+}
+
+function renderInferLive(inf) {
+  const box = $('#inf-live');
+  const iv = (S.cy && S.cy.infer) || {};
+  const cur = iv.current;
+  const running = inf && [1, 2, 4].includes(inf.inference_phase);
+  const rows = [];
+  if (cur && running) {
+    rows.push(['경과', `${fmtClock(cur.elapsed_s)}${cur.mode === 'robot' ? ' · 실제 팔' : ' · 3D 시뮬'}`]);
+    rows.push(['자동 정지', cur.limit_s ? `${fmtClock(cur.remaining_s)} 뒤 (${cur.limit_s}초)` : '없음 · 정지를 눌러 멈춥니다']);
+  }
+  const last = iv.last_auto;
+  if (last && last.ago_s < 600) {
+    rows.push(['자동 정지', last.success ? `${fmtClock(last.ago_s)} 전에 시간이 다 돼 멈췄습니다` : `<span class="bad">멈추지 못함: ${esc(last.message)}</span>`, !last.success]);
+  }
+  const gv = gateView();
+  const multi = (((S.status || {}).start_env || {}).SETS || '').includes(',');
+  if (gv && multi && (running || gv.data.trial_running || gv.data.active || gv.data.blocked)) {
+    const g = gv.data;
+    let text = g.blocked ? `막힘: ${esc(g.blocked)}` : g.stopping ? '정지 중' : g.active ? '모델 목표를 팔로 보내는 중' : '보낸 목표 없음';
+    if (gv.age > 3) text += ` · 상태 ${gv.age.toFixed(0)} s 전`;
+    rows.push(['관문', text, !!g.blocked]);
+    if (typeof g.accepted === 'number') {
+      const total = g.accepted + g.rejected;
+      const share = total ? Math.round((100 * g.rejected) / total) : 0;
+      rows.push([`시도 ${g.trial}${g.trial_running ? '' : ' (끝남)'}`, `통과 ${g.accepted} · 거부 ${g.rejected}${total ? ` (${share} %)` : ''}${g.stop_reason ? ` · 정지 사유 ${esc(g.stop_reason)}` : ''}`, share >= 20]);
+      const reasons = Object.entries(g.reject_reasons || {}).sort((a, b) => b[1] - a[1]).slice(0, 3);
+      if (reasons.length) rows.push(['거부 사유', reasons.map(([k, v]) => `${esc(k)} ${v}회`).join(' · ')]);
+      if (g.last_reject) rows.push(['마지막 거부', esc(g.last_reject), true]);
+    } else if (running) {
+      rows.push(['거부 수', '이 관문은 거부 수를 알리지 않습니다(./omx 를 다시 켜면 보입니다).']);
+    }
+  }
+  box.innerHTML = rows.map(([k, v, bad]) => `<dt>${esc(k)}</dt><dd class="${bad ? 'bad' : ''}">${v}</dd>`).join('');
+}
+
+function fmtClock(s) {
+  if (s == null || !isFinite(s)) return '';
+  s = Math.max(0, Math.round(s));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }
 
 function renderInfer() {
@@ -753,29 +857,50 @@ function renderInfer() {
     pill.textContent = `${INF_PHASE[inf.inference_phase] || inf.inference_phase}${inf.publish_to_robot ? ' · 실제 팔' : inf.inference_phase === 2 ? ' · 3D 시뮬' : ''}`;
     pill.className = 'pill ' + (inf.inference_phase === 2 ? (inf.publish_to_robot ? 'rec' : 'run') : inf.error ? 'fail' : 'done');
   }
-  $('#inf-note').textContent = inf ? [inf.error ? `오류: ${inf.error}` : '', inf.model_path ? `모델 ${inf.model_path}` : '', inf.runtime_state ? `상태 ${inf.runtime_state}` : ''].filter(Boolean).join(' · ') : '';
+  $('#inf-note').textContent = inf ? [inf.error ? `오류: ${inf.error}` : '', inf.model_path ? `불러온 모델 ${inf.model_path}` : '', inf.runtime_state ? `상태 ${inf.runtime_state}` : ''].filter(Boolean).join(' · ') : '';
   const w = S.cy && S.cy.worker;
   const wstate = !w ? '모름' : w.error ? w.error : `${w.container_state === 'running' ? '실행 중' : w.container_state === 'not_created' ? '꺼짐' : w.container_state}${w.image_pulled === false ? ' · 이미지 없음' : ''}`;
   $('#worker-state').textContent = wstate;
   $('#worker-start').disabled = !w || w.error || w.container_state === 'running' || w.image_pulled === false;
+
+  const checks = inferChecks();
+  $('#inf-checks').innerHTML = checks.map(([label, cls, hint]) => `<li class="${cls}" title="${esc(cls === 'ok' ? '' : hint)}">${esc(label)}</li>`).join('');
+
   const models = modelOptions();
-  fillOnce($('#inf-model'), models);
-  const pols = ((S.cy && S.cy.policies) || []).map((p) => ({ value: p.policy_id, label: p.label }));
+  const loaded = inf && inf.runtime_state !== 'unloaded' ? inf.model_path : '';
+  const newest = (models.find((o) => o.group === 'exported') || {}).value;
+  fillModels($('#inf-model'), models, I.pick || loaded || newest);
+  if (I.pick && models.some((o) => o.value === I.pick)) { $('#inf-model').value = I.pick; I.pick = ''; $('#inf-policy').dataset.key = ''; }
   const sel = models.find((m) => m.value === $('#inf-model').value);
-  fillOnce($('#inf-policy'), pols, sel && sel.policy ? `lerobot:${sel.policy}` : 'lerobot:act');
+  $('#inf-model-info').innerHTML = modelInfo(sel);
+  const pols = ((S.cy && S.cy.policies) || []).map((p) => ({ value: p.policy_id, label: p.label }));
+  fillOnce($('#inf-policy'), pols, sel && sel.m.policy ? `lerobot:${sel.m.policy}` : 'lerobot:act');
   const dual = $('#cy-robot').value === 'omx_dual';
   $('#inf-sync').disabled = dual;
   if (dual) $('#inf-sync').checked = false;
   $('#inf-sync-hint').textContent = dual ? 'omx_dual 은 Slow Start 대신, 시작 전에 자세 start 로 두 팔을 옮깁니다(충돌 방지를 켜야 합니다).' : '';
-  const env = (S.status && S.status.start_env) || {};
-  const followerOnly = S.status && S.status.arms_up && env.LEADER === '0';
   const running = inf && [1, 2, 4].includes(inf.inference_phase);
-  const workerUp = !!(w && w.container_state === 'running');
-  $('#inf-start').disabled = !on || running || !followerOnly || !workerUp;
-  $('#inf-start').title = !followerOnly ? '추론은 "팔로워만"으로 켰을 때 합니다.' : !workerUp ? 'LeRobot worker를 먼저 켭니다.' : '';
+  const blocking = checks.filter(([, cls]) => cls === 'bad');
+  $('#inf-start').disabled = !on || running || !!blocking.length || !sel;
+  $('#inf-start').title = blocking.length ? `${blocking[0][0]}: ${blocking[0][2]}` : !sel ? '모델이 없습니다. 학습 탭에서 학습·내보내기를 합니다.' : '';
   $('#inf-stop').disabled = !on || !running;
-  $('#inf-resume').disabled = !on || !inf || inf.inference_phase !== 3;
+  $('#inf-resume').disabled = !on || !inf || inf.inference_phase !== 3 || !!blocking.length;
   $('#inf-unload').disabled = !on || !inf || inf.runtime_state === 'unloaded';
+  // An older panel server (static files updated, server not restarted) does not know the time limit.
+  const canLimit = !!(S.cy && S.cy.infer);
+  $('#inf-limit').disabled = !canLimit;
+  $('#inf-limit').title = canLimit ? '' : '조작판 서버를 다시 켜면 쓸 수 있습니다.';
+  renderInferLive(inf);
+}
+
+// The learning tab's "추론" button: open the inference pane with that model selected.
+function goInfer(path) {
+  I.pick = path;
+  showTab('drive');
+  $('#cy-kinds button[data-cy="infer"]').click();
+  history.replaceState(null, '', '#infer');
+  $('#cy-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  refreshCyclo();
 }
 
 async function infStart(action = 'start') {
@@ -785,12 +910,15 @@ async function infStart(action = 'start') {
     op: 'infer', action, model: $('#inf-model').value, policy_id: $('#inf-policy').value, mode,
     instruction: $('#inf-instr').value.trim(), inference_hz: Number($('#inf-hz').value) || 15,
     initial_pose_sync: $('#inf-sync').checked, initial_pose_sync_duration_s: Number($('#inf-sync-s').value) || 5,
-    robot_type: $('#cy-robot').value,
+    robot_type: $('#cy-robot').value, limit_s: $('#inf-limit').disabled ? 0 : Math.max(0, Number($('#inf-limit').value) || 0),
   };
   if (mode === 'robot') {
     const st = S.status || {};
     const multi = ((st.start_env || {}).SETS || '').includes(',');
-    let html = '<p>모델의 목표가 실제 팔로 갑니다. 새 모델은 3D 시뮬레이션으로 먼저 확인합니다.</p>';
+    const sel = modelOptions().find((m) => m.value === body.model);
+    let html = `<p>모델 <b>${esc(sel ? sel.label : body.model)}</b> 의 목표가 실제 팔로 갑니다. 새 모델은 3D 시뮬레이션으로 먼저 확인합니다.</p>`;
+    if (sel && sel.group === 'checkpoint') html += '<p class="warn">내보내기 전 체크포인트입니다.</p>';
+    html += body.limit_s ? `<p>${body.limit_s}초 뒤 조작판 서버가 추론을 멈춥니다(창을 닫아도).</p>` : '<p class="warn">자동 정지가 없습니다. 정지를 눌러야 멈춥니다.</p>';
     if (multi) html += `<p>정책 명령 관문(configs/dual_arm.yaml)의 관절 범위와 이동량 제한을 거쳐 갑니다. ${st.gate ? '' : '<span class="warn">관문이 꺼져 있어 목표가 팔에 닿지 않습니다.</span>'}</p>`;
     if (multi && !st.guard) html += '<p class="warn">충돌 방지가 꺼져 있습니다. 두 팔이 부딪혀도 막지 않습니다.</p>';
     html += '<p>손을 "모두 끄기"와 12 V 플러그 가까이에 두세요.</p>';
@@ -903,14 +1031,17 @@ function renderLearn() {
     + '</tbody>';
 
   $('#model-table').className = 'data';
-  $('#model-table').innerHTML = '<thead><tr><th>이름</th><th>정책</th><th>스텝</th><th>Policy Path</th></tr></thead><tbody>'
+  $('#model-table').innerHTML = '<thead><tr><th>이름</th><th>정책</th><th>스텝</th><th>Policy Path</th><th></th></tr></thead><tbody>'
     + (L.models.length ? L.models.map((m) => {
       const path = m.exported || (m.checkpoints.find((c) => c.name === 'last') || m.checkpoints[m.checkpoints.length - 1] || {}).path || '';
-      return `<tr><td>${esc(m.name)}<div class="hint">체크포인트 ${m.checkpoints.length}개</div></td><td>${esc(m.policy || '')}</td>
-        <td class="n">${m.steps ?? ''}</td><td><span class="path">${esc(path)}</span> <button class="btn small" data-copy="${esc(path)}">복사</button></td></tr>`;
-    }).join('') : '<tr class="empty-row"><td colspan="4">아직 없습니다.</td></tr>')
+      const note = m.exported ? '내보낸 모델' : `체크포인트 ${m.checkpoints.length}개 · 내보내기 전`;
+      return `<tr><td>${esc(m.name)}<div class="hint">${note}</div></td><td>${esc(m.policy || '')}</td>
+        <td class="n">${m.steps ?? ''}</td><td><span class="path">${esc(path)}</span> <button class="btn small" data-copy="${esc(path)}">복사</button></td>
+        <td><button class="btn small" data-infer="${esc(path)}" title="조종 탭의 추론 칸에서 이 모델을 고릅니다">추론</button></td></tr>`;
+    }).join('') : '<tr class="empty-row"><td colspan="5">아직 없습니다.</td></tr>')
     + '</tbody>';
   $$('#model-table [data-copy]').forEach((b) => b.addEventListener('click', () => copyText(b.dataset.copy)));
+  $$('#model-table [data-infer]').forEach((b) => b.addEventListener('click', () => goInfer(b.dataset.infer)));
 
   $('#jobs-table').className = 'data';
   $('#jobs-table').innerHTML = '<thead><tr><th>시작</th><th>작업</th></tr></thead><tbody>'
@@ -1186,6 +1317,7 @@ async function init() {
   $('#inf-stop').addEventListener('click', () => cyclo({ op: 'infer', action: 'stop' }));
   $('#inf-unload').addEventListener('click', () => cyclo({ op: 'infer', action: 'finish' }));
   $('#inf-model').addEventListener('change', () => { $('#inf-policy').dataset.key = ''; renderInfer(); });
+  $$('input[name="inf-mode"]').forEach((r) => r.addEventListener('change', renderInfer));
   const canvas = $('#loss-canvas');
   canvas.addEventListener('mousemove', lossHover);
   canvas.addEventListener('mouseleave', () => drawLoss(lossPoints));

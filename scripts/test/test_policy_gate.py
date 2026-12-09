@@ -12,6 +12,7 @@ from policy_gate import (  # noqa: E402
     INFERENCE_STOP_COMMAND,
     PolicyGate,
     split_step,
+    trial_summary,
 )
 
 JOINT_LIMITS = {
@@ -292,6 +293,23 @@ class PolicyGateTest(unittest.TestCase):
         self.assertTrue(gate.stop_confirmed())
         gate.start_trial(1.0)
         self.assertFalse(gate.stopped)
+
+
+class TrialSummaryTest(unittest.TestCase):
+    def test_no_trial_yet(self):
+        self.assertEqual(trial_summary(None, None), {})
+
+    def test_running_and_finished(self):
+        record = {'trial': 1, 'accepted': 3, 'rejected': 2, 'reject_reasons': {'left joint2': 2},
+                  'late_messages': 0, 'guard_events': []}
+        s = trial_summary(record, 'left joint2: 범위 밖')
+        self.assertEqual((s['trial_running'], s['accepted'], s['rejected'], s['last_reject']),
+                         (True, 3, 2, 'left joint2: 범위 밖'))
+        record.update(result='stopped', stop_reason='alarm')
+        s = trial_summary(record, None)
+        self.assertEqual((s['trial_running'], s['result'], s['stop_reason']), (False, 'stopped', 'alarm'))
+        s['reject_reasons']['x'] = 1
+        self.assertNotIn('x', record['reject_reasons'])
 
 
 if __name__ == '__main__':
