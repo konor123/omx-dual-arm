@@ -394,13 +394,14 @@ def train(a):
     args = {'policy': os.path.abspath(a.policy), 'cameras': a.cameras and os.path.abspath(a.cameras),
             'device': a.device, 'vision_dir': None if a.no_vision_data else os.path.join(os.path.abspath(a.out), 'vision')}
     log = open(os.path.join(a.out, 'endings.jsonl'), 'a', encoding='utf-8')
-    with mp.get_context('spawn').Pool(a.workers) as pool:
+    from .pool import RobustPool
+    with RobustPool(a.workers, timeout_s=a.iter_timeout) as pool:
         for it in range(it0, a.iters):
             t = time.time()
             pol = NumpyPolicy.from_net(net)
             seeds = [TRAIN_SEED + it * a.seeds + j for j in range(a.seeds)]
             jobs = [(s, pol.w, a.k, [a.rng, it, s], args) for s in seeds]
-            outs = list(pool.imap_unordered(_train_worker, jobs))
+            outs = pool.map(_train_worker, jobs)
             for o in outs:
                 log.write(json.dumps({'iter': it, **{k: v for k, v in o.items() if k != 'obs'}}) + '\n')
             log.flush()
@@ -537,6 +538,8 @@ def main(argv=None):
     t.add_argument('--device', default=None)
     t.add_argument('--cameras', default=None)
     t.add_argument('--rng', type=int, default=0)
+    t.add_argument('--iter-timeout', type=float, default=3600.0,
+                   help='seconds an iteration may take before its unfinished placements run again in new workers')
     t.add_argument('--no-vision-data', action='store_true', help='do not save trigger frames for rl2 vision')
     v = sub.add_parser('vision', help='fit the image estimator of the observation')
     v.add_argument('--data', required=True, help='folder of seed_*.npz written by rl2 train')

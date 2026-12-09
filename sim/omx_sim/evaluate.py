@@ -302,13 +302,10 @@ def main(argv=None):
     if a.workers > 1:
         ctx.cams.close()
         del ctx
-        import multiprocessing as mp
-        rows = []
-        with mp.get_context('spawn').Pool(a.workers) as pool:
-            for row in pool.imap_unordered(_worker, [(vars(a), i) for i in range(a.trials)]):
-                rows.append(row)
-                _print_row(row, a.trials)
-        rows.sort(key=lambda r: r['trial'])
+        from .pool import RobustPool
+        with RobustPool(a.workers, timeout_s=max(1800.0, 600.0 * a.trials / a.workers)) as pool:
+            rows = pool.map(_worker, [(vars(a), i) for i in range(a.trials)],
+                            on_result=lambda row: _print_row(row, a.trials))
     else:
         rows = []
         for i in range(a.trials):
