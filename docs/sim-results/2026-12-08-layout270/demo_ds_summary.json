@@ -1,0 +1,9 @@
+{
+  "kept": 200,
+  "trials": 638,
+  "expert_pass": 200,
+  "expert_pass_rate": 0.313,
+  "wall_s": 6283.6,
+  "workers": 8,
+  "layout": "real_270 (PLAN.md 3.5, follower joint-1 axes 270 mm, towel 300 x 215 mm)"
+}

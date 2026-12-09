@@ -1,0 +1,31 @@
+{
+  "source": "sim/out/l270/act/checkpoints/030000/pretrained_model",
+  "n_action_steps": 50,
+  "trials": 30,
+  "half_fold_pass": 6,
+  "pass_rate": 0.2,
+  "wilson95": [
+    0.095,
+    0.373
+  ],
+  "median_worse_corner_mm": 19.9,
+  "median_far_over_near": 0.451,
+  "released": 30,
+  "guard_stops": 0,
+  "stages": {
+    "off_mat": 4,
+    "place": 19,
+    "grasp": 1,
+    "pass": 6
+  },
+  "gate_config": "configs/dual_arm.example.yaml",
+  "seeds": [
+    50000,
+    50029
+  ],
+  "criterion": "SPEC-400 half_fold: both moved corners within 15 mm, first frame grippers open and 50 mm away",
+  "layout": "real_270 (PLAN.md 3.5, follower joint-1 axes 270 mm, towel 300 x 215 mm)",
+  "residual": "sim/out/l270/rl2/policy.pt",
+  "residual_obs": "image",
+  "residual_triggered": 30
+}
