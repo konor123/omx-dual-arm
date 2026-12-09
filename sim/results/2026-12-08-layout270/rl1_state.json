@@ -1,0 +1,561 @@
+{
+ "iter": 8,
+ "mean": [
+  35.52966704075406,
+  28.538849670433805,
+  5.5556868643140085,
+  -2.546217221736442,
+  16.41327572526104,
+  40.94841788608364,
+  0.5044965084736832
+ ],
+ "std": [
+  1.5,
+  1.5,
+  1.2,
+  1.2,
+  0.6,
+  1.1,
+  0.4
+ ],
+ "history": [
+  {
+   "iter": 0,
+   "seeds": [
+    20000,
+    20001,
+    20002,
+    20003,
+    20004,
+    20005
+   ],
+   "mean_score": -4.352,
+   "mean_pass": 1,
+   "best_score": -1.625,
+   "best_pass": 2,
+   "best_params": {
+    "place_shift_l": 33.13,
+    "place_shift_r": 38.3,
+    "place_in_l": -1.12,
+    "place_in_r": -10.51,
+    "place_z_mm": 21.04,
+    "retreat_mm": 45.95,
+    "place_pitch_add": 0.86
+   },
+   "scores": [
+    -4.352,
+    -8.803,
+    -8.718,
+    -2.853,
+    -10.568,
+    -1.625,
+    -5.163,
+    -10.605,
+    -10.428,
+    -8.723,
+    -1.667,
+    -5.87
+   ],
+   "passes": [
+    1,
+    0,
+    0,
+    1,
+    0,
+    2,
+    2,
+    0,
+    0,
+    0,
+    2,
+    0
+   ],
+   "mean": {
+    "place_shift_l": 40.0,
+    "place_shift_r": 35.0,
+    "place_in_l": 11.0,
+    "place_in_r": -8.0,
+    "place_z_mm": 22.0,
+    "retreat_mm": 40.0,
+    "place_pitch_add": 0.0
+   },
+   "wall_s": 604.1
+  },
+  {
+   "iter": 1,
+   "seeds": [
+    20006,
+    20007,
+    20008,
+    20009,
+    20010,
+    20011
+   ],
+   "mean_score": -2.728,
+   "mean_pass": 1,
+   "best_score": -0.587,
+   "best_pass": 2,
+   "best_params": {
+    "place_shift_l": 33.87,
+    "place_shift_r": 28.38,
+    "place_in_l": 7.21,
+    "place_in_r": -6.81,
+    "place_z_mm": 29.23,
+    "retreat_mm": 43.99,
+    "place_pitch_add": 3.82
+   },
+   "scores": [
+    -2.728,
+    -3.338,
+    -4.123,
+    -7.033,
+    -8.475,
+    -10.613,
+    -3.92,
+    -6.83,
+    -2.062,
+    -4.572,
+    -1.877,
+    -0.587
+   ],
+   "passes": [
+    1,
+    0,
+    1,
+    1,
+    0,
+    0,
+    1,
+    0,
+    3,
+    1,
+    2,
+    2
+   ],
+   "mean": {
+    "place_shift_l": 32.3,
+    "place_shift_r": 34.36,
+    "place_in_l": 5.93,
+    "place_in_r": -5.04,
+    "place_z_mm": 24.2,
+    "retreat_mm": 45.69,
+    "place_pitch_add": 0.2
+   },
+   "wall_s": 846.3
+  },
+  {
+   "iter": 2,
+   "seeds": [
+    20012,
+    20013,
+    20014,
+    20015,
+    20016,
+    20017
+   ],
+   "mean_score": -0.16,
+   "mean_pass": 2,
+   "best_score": 1.857,
+   "best_pass": 4,
+   "best_params": {
+    "place_shift_l": 29.58,
+    "place_shift_r": 25.03,
+    "place_in_l": 2.54,
+    "place_in_r": 1.89,
+    "place_z_mm": 10.96,
+    "retreat_mm": 41.84,
+    "place_pitch_add": 0.0
+   },
+   "scores": [
+    -0.16,
+    1.857,
+    -0.038,
+    -1.552,
+    -1.642,
+    -1.2,
+    0.292,
+    0.442,
+    0.905,
+    -1.638,
+    1.733,
+    -0.565
+   ],
+   "passes": [
+    2,
+    4,
+    2,
+    2,
+    1,
+    1,
+    4,
+    4,
+    3,
+    1,
+    4,
+    2
+   ],
+   "mean": {
+    "place_shift_l": 32.39,
+    "place_shift_r": 27.78,
+    "place_in_l": 6.16,
+    "place_in_r": -0.64,
+    "place_z_mm": 21.49,
+    "retreat_mm": 45.15,
+    "place_pitch_add": 1.22
+   },
+   "wall_s": 961.2
+  },
+  {
+   "iter": 3,
+   "seeds": [
+    20018,
+    20019,
+    20020,
+    20021,
+    20022,
+    20023
+   ],
+   "mean_score": -2.223,
+   "mean_pass": 3,
+   "best_score": -1.41,
+   "best_pass": 3,
+   "best_params": {
+    "place_shift_l": 32.66,
+    "place_shift_r": 31.75,
+    "place_in_l": 4.07,
+    "place_in_r": -3.11,
+    "place_z_mm": 15.23,
+    "retreat_mm": 41.52,
+    "place_pitch_add": 2.95
+   },
+   "scores": [
+    -2.223,
+    -1.872,
+    -2.037,
+    -2.185,
+    -2.085,
+    -2.815,
+    -1.41,
+    -4.112,
+    -3.108,
+    -3.075,
+    -2.302,
+    -2.3
+   ],
+   "passes": [
+    3,
+    3,
+    3,
+    3,
+    3,
+    2,
+    3,
+    1,
+    2,
+    2,
+    3,
+    3
+   ],
+   "mean": {
+    "place_shift_l": 32.94,
+    "place_shift_r": 27.66,
+    "place_in_l": 4.1,
+    "place_in_r": -2.7,
+    "place_z_mm": 17.14,
+    "retreat_mm": 42.18,
+    "place_pitch_add": 1.9
+   },
+   "wall_s": 843.7
+  },
+  {
+   "iter": 4,
+   "seeds": [
+    20024,
+    20025,
+    20026,
+    20027,
+    20028,
+    20029
+   ],
+   "mean_score": 1.002,
+   "mean_pass": 3,
+   "best_score": 1.948,
+   "best_pass": 4,
+   "best_params": {
+    "place_shift_l": 37.96,
+    "place_shift_r": 28.42,
+    "place_in_l": 5.39,
+    "place_in_r": -5.5,
+    "place_z_mm": 18.83,
+    "retreat_mm": 40.33,
+    "place_pitch_add": 0.0
+   },
+   "scores": [
+    1.002,
+    -0.253,
+    -0.572,
+    -0.68,
+    -1.368,
+    -0.045,
+    -6.52,
+    1.142,
+    1.948,
+    0.983,
+    -0.045,
+    0.965
+   ],
+   "passes": [
+    3,
+    2,
+    2,
+    3,
+    1,
+    2,
+    0,
+    3,
+    4,
+    3,
+    2,
+    3
+   ],
+   "mean": {
+    "place_shift_l": 33.7,
+    "place_shift_r": 27.92,
+    "place_in_l": 4.68,
+    "place_in_r": -2.72,
+    "place_z_mm": 15.08,
+    "retreat_mm": 39.29,
+    "place_pitch_add": 1.26
+   },
+   "wall_s": 1072.9
+  },
+  {
+   "iter": 5,
+   "seeds": [
+    20030,
+    20031,
+    20032,
+    20033,
+    20034,
+    20035
+   ],
+   "mean_score": 2.93,
+   "mean_pass": 5,
+   "best_score": 2.957,
+   "best_pass": 5,
+   "best_params": {
+    "place_shift_l": 37.18,
+    "place_shift_r": 26.15,
+    "place_in_l": 6.11,
+    "place_in_r": -3.2,
+    "place_z_mm": 14.77,
+    "retreat_mm": 40.68,
+    "place_pitch_add": 0.0
+   },
+   "scores": [
+    2.93,
+    1.147,
+    2.14,
+    2.917,
+    2.957,
+    1.917,
+    1.89,
+    2.85,
+    2.947,
+    1.892,
+    2.937,
+    2.038
+   ],
+   "passes": [
+    5,
+    3,
+    4,
+    5,
+    5,
+    4,
+    4,
+    5,
+    5,
+    4,
+    5,
+    4
+   ],
+   "mean": {
+    "place_shift_l": 34.81,
+    "place_shift_r": 28.0,
+    "place_in_l": 5.11,
+    "place_in_r": -3.78,
+    "place_z_mm": 16.46,
+    "retreat_mm": 39.57,
+    "place_pitch_add": 0.67
+   },
+   "wall_s": 1040.8
+  },
+  {
+   "iter": 6,
+   "seeds": [
+    20036,
+    20037,
+    20038,
+    20039,
+    20040,
+    20041
+   ],
+   "mean_score": 1.842,
+   "mean_pass": 4,
+   "best_score": 1.898,
+   "best_pass": 4,
+   "best_params": {
+    "place_shift_l": 35.95,
+    "place_shift_r": 26.88,
+    "place_in_l": 5.31,
+    "place_in_r": -2.88,
+    "place_z_mm": 16.37,
+    "retreat_mm": 41.39,
+    "place_pitch_add": 0.76
+   },
+   "scores": [
+    1.842,
+    0.985,
+    0.01,
+    1.86,
+    1.898,
+    1.853,
+    1.773,
+    0.818,
+    1.783,
+    1.897,
+    -0.185,
+    0.788
+   ],
+   "passes": [
+    4,
+    3,
+    2,
+    4,
+    4,
+    4,
+    4,
+    3,
+    4,
+    4,
+    2,
+    3
+   ],
+   "mean": {
+    "place_shift_l": 35.09,
+    "place_shift_r": 27.88,
+    "place_in_l": 5.64,
+    "place_in_r": -2.89,
+    "place_z_mm": 15.67,
+    "retreat_mm": 40.18,
+    "place_pitch_add": 0.23
+   },
+   "wall_s": 867.0
+  },
+  {
+   "iter": 7,
+   "seeds": [
+    20042,
+    20043,
+    20044,
+    20045,
+    20046,
+    20047
+   ],
+   "mean_score": 2.01,
+   "mean_pass": 4,
+   "best_score": 2.062,
+   "best_pass": 4,
+   "best_params": {
+    "place_shift_l": 33.51,
+    "place_shift_r": 30.0,
+    "place_in_l": 5.58,
+    "place_in_r": -3.01,
+    "place_z_mm": 17.22,
+    "retreat_mm": 41.32,
+    "place_pitch_add": 0.5
+   },
+   "scores": [
+    2.01,
+    1.99,
+    1.998,
+    1.972,
+    2.062,
+    2.003,
+    1.617,
+    2.058,
+    2.022,
+    2.033,
+    1.947,
+    2.023
+   ],
+   "passes": [
+    4,
+    4,
+    4,
+    4,
+    4,
+    4,
+    5,
+    4,
+    4,
+    4,
+    4,
+    4
+   ],
+   "mean": {
+    "place_shift_l": 35.35,
+    "place_shift_r": 27.8,
+    "place_in_l": 6.13,
+    "place_in_r": -2.9,
+    "place_z_mm": 15.83,
+    "retreat_mm": 40.19,
+    "place_pitch_add": 0.45
+   },
+   "wall_s": 791.6
+  }
+ ],
+ "names": [
+  "place_shift_l",
+  "place_shift_r",
+  "place_in_l",
+  "place_in_r",
+  "place_z_mm",
+  "retreat_mm",
+  "place_pitch_add"
+ ],
+ "args": {
+  "out": "sim/out/l270/rl1",
+  "iters": 8,
+  "pop": 12,
+  "elite": 3,
+  "seeds": 6,
+  "alpha": 0.7,
+  "init_std": 0.2,
+  "val_seeds": 30,
+  "workers": 7,
+  "rng": 0
+ },
+ "layout": "real_270 (PLAN.md 3.5, follower joint-1 axes 270 mm, towel 300 x 215 mm)",
+ "validation": {
+  "seeds": [
+   40000,
+   40029
+  ],
+  "default": {
+   "pass": 7,
+   "n": 30,
+   "mean_reward": -3.909,
+   "median_worse_corner_mm": 22.9,
+   "infeasible": 4
+  },
+  "found": {
+   "pass": 12,
+   "n": 30,
+   "mean_reward": -1.858,
+   "median_worse_corner_mm": 17.9,
+   "infeasible": 4
+  }
+ }
+}

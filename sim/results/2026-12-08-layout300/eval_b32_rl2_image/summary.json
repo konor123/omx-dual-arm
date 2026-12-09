@@ -1,0 +1,31 @@
+{
+  "source": "sim/out/act_tv2_b32/checkpoints/030000/pretrained_model",
+  "n_action_steps": 50,
+  "trials": 30,
+  "half_fold_pass": 1,
+  "pass_rate": 0.033,
+  "wilson95": [
+    0.006,
+    0.167
+  ],
+  "median_worse_corner_mm": 38.8,
+  "median_far_over_near": 0.555,
+  "released": 30,
+  "guard_stops": 0,
+  "stages": {
+    "grasp": 1,
+    "place": 22,
+    "pass": 1,
+    "off_mat": 4,
+    "carry": 2
+  },
+  "gate_config": "configs/dual_arm.example.yaml",
+  "seeds": [
+    50000,
+    50029
+  ],
+  "criterion": "SPEC-400 half_fold: both moved corners within 15 mm, first frame grippers open and 50 mm away",
+  "residual": "sim/out/rl2/policy.pt",
+  "residual_obs": "image",
+  "residual_triggered": 30
+}

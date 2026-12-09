@@ -1,0 +1,48 @@
+[2026-12-08 18:55:59] pipeline start (pid 517071, layout sim/layouts/real_270.yaml)
+[2026-12-08 18:55:59] demo sim/out/l270/ds: start
+[2026-12-08 20:40:46] demo sim/out/l270/ds: {"kept":200,"trials":638,"expert_pass":200,"expert_pass_rate":0.313,"wall_s":6283.6,"workers":8,"layout":"real_270(PLAN.md3.5,followerjoint-1axes270mm,towel300x215mm)"}
+[2026-12-08 20:40:46] rl1: start/resume
+[2026-12-08 20:40:46] train sim/out/l270/act: start (batch 32, 30k, save every 5k)
+[2026-12-08 22:13:43] train sim/out/l270/act: done
+[2026-12-08 22:46:44] rl1: found {'place_shift_l': 35.53, 'place_shift_r': 28.54, 'place_in_l': 5.56, 'place_in_r': -2.55, 'place_z_mm': 16.41, 'retreat_mm': 40.95, 'place_pitch_add': 0.5} {'seeds': [40000, 40029], 'default': {'pass': 7, 'n': 30, 'mean_reward': -3.909, 'median_worse_corner_mm': 22.9, 'infeasible': 4}, 'found': {'pass': 12, 'n': 30, 'mean_reward': -1.858, 'median_worse_corner_mm': 17.9, 'infeasible': 4}}
+[2026-12-08 22:46:44] eval eval_act: start
+[2026-12-08 22:56:38] eval eval_act: 8 / 30 [0.142, 0.444] {'place': 19, 'pass': 7, 'pass_dragged': 1, 'grasp': 1, 'off_mat': 2}
+[2026-12-08 22:56:38] eval eval_expert_default: start
+[2026-12-08 23:05:34] eval eval_expert_default: 10 / 30 [0.192, 0.512] {'pass': 10, 'expert_infeasible': 4, 'place': 15, 'off_mat': 1}
+[2026-12-08 23:05:34] eval eval_expert_rl1: start
+[2026-12-08 23:15:24] eval eval_expert_rl1: 15 / 30 [0.332, 0.668] {'pass': 14, 'expert_infeasible': 3, 'place': 10, 'off_mat': 2, 'pass_dragged': 1}
+[2026-12-08 23:15:24] demo sim/out/l270/ds_rl1: start
+[2026-12-09 00:32:01] demo sim/out/l270/ds_rl1: {"kept":200,"trials":401,"expert_pass":200,"expert_pass_rate":0.499,"wall_s":4592.0,"workers":8,"layout":"real_270(PLAN.md3.5,followerjoint-1axes270mm,towel300x215mm)"}
+[2026-12-09 00:32:01] rl2: train/resume
+[2026-12-09 00:32:01] train sim/out/l270/act_rl1: start (batch 32, 30k, save every 5k)
+[2026-12-09 08:40:46] pipeline start (pid 831, layout sim/layouts/real_270.yaml)
+[2026-12-09 08:40:46] demo sim/out/l270/ds: already done
+[2026-12-09 08:40:46] rl1: already done
+[2026-12-09 08:40:46] train sim/out/l270/act: already done
+[2026-12-09 08:40:46] eval eval_act: already done
+[2026-12-09 08:40:46] eval eval_expert_default: already done
+[2026-12-09 08:40:46] eval eval_expert_rl1: already done
+[2026-12-09 08:40:46] demo sim/out/l270/ds_rl1: already done
+[2026-12-09 08:40:46] rl2: train/resume
+[2026-12-09 08:40:46] train sim/out/l270/act_rl1: resume from sim/out/l270/act_rl1/checkpoints/010000
+[2026-12-09 09:54:43] train sim/out/l270/act_rl1: done
+[2026-12-09 11:45:01] pipeline start (pid 3142052, layout sim/layouts/real_270.yaml)
+[2026-12-09 11:45:01] demo sim/out/l270/ds: already done
+[2026-12-09 11:45:01] rl1: already done
+[2026-12-09 11:45:01] train sim/out/l270/act: already done
+[2026-12-09 11:45:01] eval eval_act: already done
+[2026-12-09 11:45:01] eval eval_expert_default: already done
+[2026-12-09 11:45:01] eval eval_expert_rl1: already done
+[2026-12-09 11:45:01] demo sim/out/l270/ds_rl1: already done
+[2026-12-09 11:45:01] rl2: train/resume
+[2026-12-09 11:45:01] train sim/out/l270/act_rl1: already done
+[2026-12-09 13:04:49] rl2: done
+[2026-12-09 13:04:49] rl2 vision: train
+[2026-12-09 13:06:01] rl2 vision: {"val_mae_mm": {"far_near_left_x": 2.5, "far_near_left_y": 1.899999976158142, "far_near_left_z": 5.300000190734863, "far_near_right_x": 1.7000000476837158, "far_near_right_y": 2.0999999046325684, "far_near_right_z": 2.9000000953674316, "tip_near_left_x": 0.8999999761581421, "tip_near_left_y": 0.800000011920929, "tip_near_right_x": 0.699999988079071, "tip_near_right_y": 1.2000000476837158}, "n_train": 1088, "n_val": 192, "wall_s": 65.5}
+[2026-12-09 13:06:01] eval eval_act_rl2_truth: start
+[2026-12-09 13:16:55] eval eval_act_rl2_truth: 6 / 30 [0.095, 0.373] {'off_mat': 4, 'place': 19, 'grasp': 1, 'pass': 6}
+[2026-12-09 13:16:55] eval eval_act_rl2_image: start
+[2026-12-09 13:28:11] eval eval_act_rl2_image: 6 / 30 [0.095, 0.373] {'off_mat': 4, 'place': 19, 'grasp': 1, 'pass': 6}
+[2026-12-09 13:28:11] eval eval_act_rl1: start
+[2026-12-09 13:38:38] eval eval_act_rl1: 4 / 30 [0.053, 0.297] {'pass': 4, 'place': 23, 'off_mat': 2, 'carry': 1}
+[2026-12-09 13:38:38] pipeline DONE

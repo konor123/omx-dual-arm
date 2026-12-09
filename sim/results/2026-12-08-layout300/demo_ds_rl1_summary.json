@@ -1,0 +1,8 @@
+{
+  "kept": 200,
+  "trials": 316,
+  "expert_pass": 200,
+  "expert_pass_rate": 0.633,
+  "wall_s": 3281.3,
+  "workers": 8
+}

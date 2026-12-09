@@ -1,0 +1,23 @@
+# 실제 배치(sim/layouts/real_270.yaml)의 카메라. sim/cameras.yaml과 다른 것은 위치의 Y뿐이다:
+# 수건이 Y 150~365(깊이 215 mm)라 수건 중심이 (0, 257.5)다(PLAN.md 3.5절 "위 카메라").
+# 확정된 것: 두 대 모두 탑뷰, 수건 정중앙 위(사용자 확인, 2026-12-06).
+# 가정(재지 않음): 높이 750 mm(PLAN.md 700~800의 가운데), 두 대 X 간격 100 mm, 세로 화각 55°, 320 x 240, 15 fps.
+fps: 15
+
+cameras:
+  top_left:
+    pos_mm: [-50, 257.5, 750]
+    yaw_deg: 90
+    pitch_deg: 90
+    roll_deg: 0
+    fovy_deg: 55
+    width: 320
+    height: 240
+  top_right:
+    pos_mm: [50, 257.5, 750]
+    yaw_deg: 90
+    pitch_deg: 90
+    roll_deg: 0
+    fovy_deg: 55
+    width: 320
+    height: 240
