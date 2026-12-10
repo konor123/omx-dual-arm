@@ -108,7 +108,15 @@ html.mode-all #nav{display:none}
 .s-arch .cmds .c-name{font-weight:800;font-size:16px;color:var(--acc)}
 .s-arch .cmds .c-desc{font-size:14.5px;color:var(--sub);margin-top:3px;line-height:1.38}
 .s-safety .row{grid-template-columns:480px 1fr}
-.s-panel .row{grid-template-columns:540px 1fr}
+.s-panel h2{margin-bottom:14px}
+.s-panel .shots{display:grid;grid-template-columns:1fr 1fr;gap:18px;align-items:start}
+.s-panel figure.shot{margin:0}
+.s-panel figure.shot img{width:100%;height:356px;object-fit:contain;object-position:center;background:#f4f5f7;border:1px solid var(--line);border-radius:4px}
+.s-panel figure.shot figcaption{font-size:13.5px;color:var(--sub);margin-top:6px;line-height:1.35}
+.s-panel .feats{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;margin-top:12px;border-top:1.5px solid var(--ink);padding-top:10px}
+.s-panel .feats .f-k{font-size:15px;font-weight:800;color:var(--acc);margin-bottom:3px}
+.s-panel .feats .f-d{font-size:14.5px;color:var(--ink);line-height:1.38}
+.s-panel .arch-cap{font-size:13.5px;color:var(--sub);margin-top:8px}
 .s-base .row{grid-template-columns:580px 1fr}
 .s-calib .row{grid-template-columns:500px 1fr}
 .s-demo .row{grid-template-columns:520px 1fr}
@@ -160,9 +168,9 @@ html.mode-all #nav{display:none}
     <!-- Upper lane: Leader direct -->
     <rect x="538" y="42" width="130" height="40" rx="4" fill="#fff" stroke="#16181d" stroke-width="1.5"/>
     <text x="603" y="66" font-size="13.5" font-weight="700" text-anchor="middle" fill="#16181d">리더 (조종)</text>
-    <line x1="668" y1="62" x2="872" y2="62" stroke="#16181d" stroke-width="1.5"/>
-    <polygon points="878,62 869,57 869,67" fill="#16181d"/>
-    <text x="773" y="54" font-size="11.5" text-anchor="middle" fill="#5b6170">직접 전달 · dual_relay 녹화 병렬</text>
+    <line x1="668" y1="62" x2="864" y2="62" stroke="#16181d" stroke-width="1.5"/>
+    <polygon points="870,62 861,57 861,67" fill="#16181d"/>
+    <text x="769" y="54" font-size="11.5" text-anchor="middle" fill="#5b6170">직접 전달 · dual_relay 녹화 병렬</text>
 
     <!-- Lower lane: Cyclo inference -> Gate -->
     <rect x="538" y="92" width="130" height="40" rx="4" fill="#fff" stroke="#b45309" stroke-width="1.5"/>
@@ -171,15 +179,15 @@ html.mode-all #nav{display:none}
     <polygon points="704,112 695,107 695,117" fill="#b45309"/>
     <rect x="704" y="92" width="136" height="40" rx="4" fill="#fef3c7" stroke="#b45309" stroke-width="1.5"/>
     <text x="772" y="116" font-size="13.5" font-weight="700" text-anchor="middle" fill="#b45309">정책 명령 관문</text>
-    <line x1="840" y1="112" x2="872" y2="112" stroke="#b45309" stroke-width="1.5"/>
-    <polygon points="878,112 869,107 869,117" fill="#b45309"/>
+    <line x1="840" y1="112" x2="864" y2="112" stroke="#b45309" stroke-width="1.5"/>
+    <polygon points="870,112 861,107 861,117" fill="#b45309"/>
 
     <!-- Shared guards + Follower -->
-    <rect x="878" y="42" width="132" height="90" rx="4" fill="#e3f1f2" stroke="#0a6c74" stroke-width="1.5"/>
-    <text x="944" y="80" font-size="14" font-weight="700" text-anchor="middle" fill="#16181d">바닥 · 충돌 방지</text>
-    <text x="944" y="102" font-size="12" text-anchor="middle" fill="#5b6170">3 mm IK · 캡슐 20 mm</text>
+    <rect x="870" y="42" width="144" height="90" rx="4" fill="#e3f1f2" stroke="#0a6c74" stroke-width="1.5"/>
+    <text x="942" y="80" font-size="13" font-weight="700" text-anchor="middle" fill="#16181d">바닥 · 충돌 방지(선택)</text>
+    <text x="942" y="102" font-size="11.5" text-anchor="middle" fill="#5b6170">3 mm IK · --guard 20 mm</text>
 
-    <line x1="1010" y1="87" x2="1034" y2="87" stroke="#0a6c74" stroke-width="1.5"/>
+    <line x1="1014" y1="87" x2="1034" y2="87" stroke="#0a6c74" stroke-width="1.5"/>
     <polygon points="1040,87 1031,82 1031,92" fill="#0a6c74"/>
 
     <rect x="1040" y="42" width="76" height="90" rx="4" fill="#0a6c74"/>
@@ -205,7 +213,7 @@ html.mode-all #nav{display:none}
     <div>
       <div class="lbl">실기 수건 개기 (300 × 300 mm)</div>
       <div class="val">10차 현장 육안 관찰 성공</div>
-      <div class="desc">단, 원격 단절로 정지 전달·관문 통계·자동 판정·반복률은 미확인</div>
+      <div class="desc">단, 원격 단절로 정지 전달·관문 통계·자동 판정 미수신, 반복 성공률은 미측정</div>
     </div>
   </div>
 </section>
@@ -486,19 +494,36 @@ html.mode-all #nav{display:none}
   <p class="kicker">05 브라우저 통합 조작판 (./omx panel)</p>
   <h2>구동부터 녹화·변환·학습·추론까지 화면 하나로 제어한다</h2>
 
-  <div class="row">
-    <div>
-      <div class="vid" data-src="media/02-panel-live.mp4" data-title="브라우저 조작판 (포트 7070) 구동·녹화·추론 시연"></div>
-      <p class="cap">호스트 서버(<code>ui/server.py</code>, 포트 7070)가 읽기 전용 ROS 중계(<code>ui_bridge.py</code>, 7071)·Cyclo 중계(<code>cyclo_agent.py</code>, 7072)·Cyclo 관리 API(7100)에 각각 연결</p>
-    </div>
-
-    <ul class="rl">
-      <li><span class="k">조종 탭 · 실시간 상태 감시</span><code>./omx start/stop/pose/cameras</code> 버튼 실행(CSRF <code>X-OMX-Panel</code> 헤더 보호). 카메라 MJPEG(최대 15 fps), 양팔 관절값·차이, 충돌 간격, 모터 최고 온도·전압·끊김 경보 표시</li>
-      <li><span class="k">녹화 칸 · 세션 관리</span><code>omx_dual</code> 녹화(Space 시작/저장, Esc 취소, 길이 자동 저장). 저장 전후 폴더 비교로 번호를 확정해 정확히 해당 에피소드만 버리고, 충돌 방지 사건 수를 세션 JSON에 누적</li>
-      <li><span class="k">학습 탭 · 원클릭 파이프라인</span>녹화 원본 → LeRobot v3.0 변환, 학습 컨테이너(<code>omx_learn</code>) 기반 ACT/SmolVLA 학습(진행률·손실 곡선), 오프라인 평가, Cyclo 내보내기 실행</li>
-      <li><span class="k">추론 칸 (12-07 보강, 4e22add)</span>준비 체크리스트, 불러온/최신 내보낸 모델 자동 선택, 서버 타이머 자동 정지(기본 60초), <code>/policy_gate/state</code> 시도별 통과·거부 수·거부 사유 실시간 표시</li>
-    </ul>
+  <div class="shots">
+    <figure class="shot">
+      <img src="media/panel-drive.png" alt="OMX 조작판 조종·추론 탭 화면">
+      <figcaption><b>조종 탭 · 추론 칸</b> — 12-07 13:33 상태 기록 재현(카메라 제외 · <code>4e22add</code> 전 관문이라 거부 수 미표시)</figcaption>
+    </figure>
+    <figure class="shot">
+      <img src="media/panel-learn.png" alt="OMX 조작판 학습 탭 화면">
+      <figcaption><b>학습 탭 · 원본·데이터셋·모델</b> — 12-07 13:33 상태 기록 재현(원본 27개 · 9,277프레임 · 모델 3종)</figcaption>
+    </figure>
   </div>
+
+  <div class="feats">
+    <div>
+      <div class="f-k">조종 · 실시간 감시</div>
+      <div class="f-d"><code>./omx start/stop/pose/cameras</code> 실행(<code>X-OMX-Panel</code> 보호). 카메라 MJPEG(≤15 fps)·관절·충돌 간격·모터 경보 표시</div>
+    </div>
+    <div>
+      <div class="f-k">녹화 · 세션 관리</div>
+      <div class="f-d"><code>omx_dual</code> 녹화(Space/Esc·자동 저장). 전후 폴더 비교로 해당 에피소드만 버리고 충돌 방지 사건 수 누적</div>
+    </div>
+    <div>
+      <div class="f-k">학습 파이프라인</div>
+      <div class="f-d">녹화 원본 → LeRobot v3.0 변환, <code>omx_learn</code> ACT/SmolVLA 학습(진행률·손실), 오프라인 평가·내보내기</div>
+    </div>
+    <div>
+      <div class="f-k">추론 칸 (<code>4e22add</code>)</div>
+      <div class="f-d">준비 목록, 불러온/최신 모델 자동 선택, 서버 자동 정지(기본 60초), 관문 통과·거부 수 표시 구현(재기동 후 실기 확인 예정)</div>
+    </div>
+  </div>
+  <p class="arch-cap">호스트 서버(<code>ui/server.py</code>, 포트 7070)가 읽기 전용 ROS 중계(<code>ui_bridge.py</code>, 7071)·Cyclo 중계(<code>cyclo_agent.py</code>, 7072)·Cyclo 관리 API(7100)에 각각 연결</p>
 </section>
 
 <!-- 7 hardware fixes -->
@@ -823,14 +848,14 @@ html.mode-all #nav{display:none}
       </ul>
 
       <div class="note-warn">
-        <strong>확인 경계 (10차 추론):</strong> 현장 관찰자 보고 기준 <b>"성공"</b>을 확인했으나, 실행 중 원격 연결이 끊겨 <b>정지 명령 전달 여부, 관문 통과/거부 통계, 위 카메라 판정(<code>judge</code>), 반복 성공률은 미확인</b> 상태다.
+        <strong>확인 경계 (10차 추론):</strong> 현장 관찰자 보고 기준 <b>"성공"</b>을 확인했으나, 실행 중 원격 연결이 끊겨 <b>정지 명령 전달 여부·관문 통과/거부 통계·위 카메라 판정(<code>judge</code>)은 미수신</b>이며, 동일 조건 <b>반복 성공률은 미측정</b> 상태다.
       </div>
     </div>
 
     <div>
       <div class="vid" data-src="media/03-ft3-trial10.mp4" data-title="10차 추론 (act_towel_half2_ft3) 실기 두 번 접기"></div>
       <ul class="rl tight" style="margin-top:14px">
-        <li><span class="k">10차 실행 조건</span>수건 324 × 303 mm 중심 (<code>−23, 255</code>), 충돌 방지 끔, 관문 그리퍼 하한 <code>−0.25 rad</code> (4·6·9차 로컬 변경 유지)</li>
+        <li><span class="k">10차 실행 조건</span>수건 324 × 303 mm 중심 (<code>−23, 255</code>), 충돌 방지 끔, 관문 그리퍼 하한 <code>−0.25 rad</code> (4–6·9차 로컬 변경 유지)</li>
         <li><span class="k">시작 자세 안전 이동 (real_towel.py goto)</span>두 이동 순서별 최소 간격을 계산해 더 넓은 순서(≥25 mm) 선택. 10차 시작 경로의 예측 최소 간격은 104 mm</li>
       </ul>
     </div>
@@ -909,7 +934,7 @@ html.mode-all #nav{display:none}
 <!-- 14 next -->
 <section class="slide s-next">
   <p class="kicker">13 남은 과제와 다음 단계</p>
-  <h2>반복 성공률 정량 측정에서 완료 인식 복귀, 정규 6단계까지</h2>
+  <h2>반복 성공률 정량 측정에서 완료 인식 복귀, 정규 1–5단계까지</h2>
 
   <div class="row">
     <div>

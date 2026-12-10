@@ -8,7 +8,7 @@ ROBOTIS OMX 두 세트(리더 2대, 팔로워 2대)를 단일 ROS 2 도메인에
 |---|---|---|
 | 보고서 | [프로젝트 종합 개발 보고서](report/DEV-REPORT.md) | 2026-11-30 – 2026-12-08 개발 경과, 기하 설계, 시스템·안전 구조, 검증 현황, 문제 해결, 남은 과제 ([report/README.md](report/README.md)) |
 | 실험 기록 | [실제 카메라 수건 개기 실험 보고서](report/towel-half-twice-real-report.md) | 2026-12-05 도식 ACT(`act_towel300_t2`) 한계 분석, 위 카메라 3D 보정, 사람 시연 27개, `fix_spread.py` 보정, `act_towel_half2_ft3` 10차 실기 추론 ([원 기록](docs/towel-half-twice-real-2026-12-07.md)) |
-| 발표자료 | [프레젠테이션 슬라이드 (HTML)](presentation/index.html) · [발표 대본](presentation/SCRIPT.md) | 프로젝트 배경, 270 mm 배치 기하, 시스템·안전 구조, 현장 문제 해결, 실기 수건 개기 결과 요약 |
+| 발표자료 | [프레젠테이션 슬라이드 (HTML)](report/presentation/index.html) · [발표 대본](report/presentation/SCRIPT.md) | 프로젝트 배경, 270 mm 배치 기하, 시스템·안전 구조, 조작판 캡처, 현장 문제 해결, 실기 수건 개기 결과 요약 |
 | 계획·명세 | [PLAN.md](PLAN.md) · [TODOs.md](TODOs.md) · [specs/](specs/README.md) | 300 × 215 mm 기본 목표 및 7단계 상태 정규화 계획, 현장 확정 값·남은 일, 요구사항·시험 명세(`SPEC-000`–`400`) |
 | 모듈 안내 | [learning/README.md](learning/README.md) · [ui/README.md](ui/README.md) · [single-arm-il/README.md](single-arm-il/README.md) | 양팔 학습·오프라인 평가·내보내기 도구, 브라우저 조작판 구조, 한 팔 사전 체험 기록 |
 
@@ -17,7 +17,7 @@ ROBOTIS OMX 두 세트(리더 2대, 팔로워 2대)를 단일 ROS 2 도메인에
 | 영역 | 현황 |
 |---|---|
 | **양팔 통합 구동·안전** | `./omx` CLI, 양팔 ROS 2 launch, 관절 이름 중계(`dual_relay.py`), 1번 관절 ±90° 연결 가드(`connect_guard.py`), 바닥 3 mm IK 투영(`omx_floor_guard`, 기본 켜짐), 두 팔 캡슐 충돌 방지(`omx_collision_guard`, 기본 꺼짐·`--guard`), 모터 감시(`dxl_monitor.py`), 정책 명령 관문(`policy_gate.py`), 브라우저 조작판(`./omx panel`) 구현 |
-| **실기 수건 개기 (300 × 300 mm)** | 위 카메라 3D 보정(28점, 평균 잔차 3.9 px / 3.0 mm), 사람 리더 시연 27개(9,277프레임, 15 fps, 위 카메라 판정 26/27 성공), 손끝 간격 보정(`fix_spread.py`) 기반 미세조정 모델 `act_towel_half2_ft3`가 10차 실기 추론에서 현장 육안 관찰 기준 반씩 두 번 접기 성공(원격 연결 끊김으로 정지 명령 전달 여부·관문 통계·위 카메라 자동 판정·반복 성공률은 미확인) |
+| **실기 수건 개기 (300 × 300 mm)** | 위 카메라 3D 보정(28점, 평균 잔차 3.9 px / 3.0 mm), 사람 리더 시연 27개(9,277프레임, 15 fps, 위 카메라 판정 26/27 성공), 손끝 간격 보정(`fix_spread.py`) 기반 미세조정 모델 `act_towel_half2_ft3`가 10차 실기 추론에서 현장 육안 관찰 기준 반씩 두 번 접기 성공(원격 연결 끊김으로 정지 명령 전달 여부·관문 통계·위 카메라 자동 판정 미수신, 동일 조건 반복 성공률은 미측정) |
 | **자동화 단위 시험** | 5개 묶음 `pytest` 247건 중 246건 통과, 1건 건너뜀(OpenCV 미설치 환경) — `scripts/test` 104, `ui/test` 35, `learning/test` 28(1 건너뜀), `omx_collision_guard/test` 57, `omx_floor_guard/test` 23 |
 | **남은 주요 과제** | 10차 조건 반복 성공률 측정, `sim_package.py` 기반 시뮬레이션 폐루프 평가, 시연 행동 노이즈 리덕션, 완료 인식 자동 복귀, `PLAN.md` 1–5단계 정식 실기 검증 ([TODOs.md](TODOs.md)) |
 
@@ -49,8 +49,7 @@ ui/                       브라우저 통합 조작판 서버·프론트엔드 
 specs/                    요구사항·시험 명세 (SPEC-000 – SPEC-400)
 examples/                 리치·수건 크기 상한·배치 오차·안내 그림 계산 스크립트
 docs/                     선행 문헌 조사, 실기 수건 접기 기록, 안내 영상·그림, CSV 양식
-report/                   종합 개발 보고서 및 실기 수건 접기 실험 보고서
-presentation/             발표용 HTML 슬라이드 덱 및 발표 대본
+report/                   종합 개발 보고서, 실기 수건 접기 실험 보고서, 발표자료(presentation/)
 single-arm-il/            한 팔 모방학습 체험 기록 및 설치 스크립트
 archive/                  초기 매듭·웍질 계획서
 ```
