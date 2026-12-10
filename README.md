@@ -1,6 +1,59 @@
 # omx-dual-arm
 
-ROBOTIS OMX 두 세트(리더 2대, 팔로워 2대)를 한 PC에서 함께 구동하고, 모방학습 웹 화면(Cyclo Intelligence)까지 명령 하나로 켠다.
+ROBOTIS OMX 두 세트(리더 2대, 팔로워 2대)를 단일 ROS 2 도메인에서 양팔 로봇(`omx_dual`)으로 통합 구동하고, 안전·보호 계층(두 팔 충돌 방지·바닥 충돌 방지·모터 감시·정책 명령 관문)과 브라우저 조작판(`./omx panel`), Cyclo Intelligence 기반 모방학습(ACT · SmolVLA)까지 명령 하나로 운용하는 저장소다.
+
+## 주요 문서 및 보고서
+
+| 구분 | 문서 | 내용 |
+|---|---|---|
+| 보고서 | [프로젝트 종합 개발 보고서](report/DEV-REPORT.md) | 2026-11-30 – 2026-12-08 개발 경과, 기하 설계, 시스템·안전 구조, 검증 현황, 문제 해결, 남은 과제 ([report/README.md](report/README.md)) |
+| 실험 기록 | [실제 카메라 수건 개기 실험 보고서](report/towel-half-twice-real-report.md) | 2026-12-05 도식 ACT(`act_towel300_t2`) 한계 분석, 위 카메라 3D 보정, 사람 시연 27개, `fix_spread.py` 보정, `act_towel_half2_ft3` 10차 실기 추론 ([원 기록](docs/towel-half-twice-real-2026-12-07.md)) |
+| 발표자료 | [프레젠테이션 슬라이드 (HTML)](presentation/index.html) · [발표 대본](presentation/SCRIPT.md) | 프로젝트 배경, 270 mm 배치 기하, 시스템·안전 구조, 현장 문제 해결, 실기 수건 개기 결과 요약 |
+| 계획·명세 | [PLAN.md](PLAN.md) · [TODOs.md](TODOs.md) · [specs/](specs/README.md) | 300 × 215 mm 기본 목표 및 7단계 상태 정규화 계획, 현장 확정 값·남은 일, 요구사항·시험 명세(`SPEC-000`–`400`) |
+| 모듈 안내 | [learning/README.md](learning/README.md) · [ui/README.md](ui/README.md) · [single-arm-il/README.md](single-arm-il/README.md) | 양팔 학습·오프라인 평가·내보내기 도구, 브라우저 조작판 구조, 한 팔 사전 체험 기록 |
+
+## 프로젝트 현황 요약
+
+| 영역 | 현황 |
+|---|---|
+| **양팔 통합 구동·안전** | `./omx` CLI, 양팔 ROS 2 launch, 관절 이름 중계(`dual_relay.py`), 1번 관절 ±90° 연결 가드(`connect_guard.py`), 바닥 3 mm IK 투영(`omx_floor_guard`, 기본 켜짐), 두 팔 캡슐 충돌 방지(`omx_collision_guard`, 기본 꺼짐·`--guard`), 모터 감시(`dxl_monitor.py`), 정책 명령 관문(`policy_gate.py`), 브라우저 조작판(`./omx panel`) 구현 |
+| **실기 수건 개기 (300 × 300 mm)** | 위 카메라 3D 보정(28점, 평균 잔차 3.9 px / 3.0 mm), 사람 리더 시연 27개(9,277프레임, 15 fps, 위 카메라 판정 26/27 성공), 손끝 간격 보정(`fix_spread.py`) 기반 미세조정 모델 `act_towel_half2_ft3`가 10차 실기 추론에서 현장 육안 관찰 기준 반씩 두 번 접기 성공(원격 연결 끊김으로 정지 명령 전달 여부·관문 통계·위 카메라 자동 판정·반복 성공률은 미확인) |
+| **자동화 단위 시험** | 5개 묶음 `pytest` 247건 중 246건 통과, 1건 건너뜀(OpenCV 미설치 환경) — `scripts/test` 104, `ui/test` 35, `learning/test` 28(1 건너뜀), `omx_collision_guard/test` 57, `omx_floor_guard/test` 23 |
+| **남은 주요 과제** | 10차 조건 반복 성공률 측정, `sim_package.py` 기반 시뮬레이션 폐루프 평가, 시연 행동 노이즈 리덕션, 완료 인식 자동 복귀, `PLAN.md` 1–5단계 정식 실기 검증 ([TODOs.md](TODOs.md)) |
+
+## 양팔 구동 및 학습 흐름
+
+```text
+[리더 조종 / 녹화]
+  /<arm>/leader/joint_trajectory ─▶ dual_relay.py ─▶ /omx_dual/<arm>/joint_trajectory (Cyclo 녹화·변환)
+           │
+           ▼
+    omx_floor_guard (3 mm) ─▶ [omx_collision_guard (--guard)] ─▶ 팔로워 ─▶ /omx_dual/<arm>/joint_states
+
+[정책 추론 (--no-leader)]
+  Cyclo 추론 ─▶ /omx_dual/<arm>/joint_trajectory ─▶ policy_gate.py ─▶ /<arm>/leader/joint_trajectory ─▶ 안전 계층 ─▶ 팔로워
+```
+
+## 저장소 구조
+
+```text
+omx                       통합 CLI (설치, 포트, 구동, 진단, 자세, 조작판, 종료)
+launch/                   두 세트 단일 도메인 ROS 2 launch (omx_dual_ai.launch.py)
+configs/                  sets, guard, floor, dual_arm 예시 설정 YAML
+omx_collision_guard/      두 팔로워 캡슐 충돌 방지 ROS 2 패키지
+omx_floor_guard/          바닥 3 mm 하한 해석적 IK 투영 ROS 2 패키지
+patches/open_manipulator/ 리더 그리퍼 선형 스케일 패치
+scripts/                  연결 가드, 관절 중계, 정책 관문, 모터 감시, 자세 이동, 평가 요약
+learning/                 ACT/SmolVLA 학습·평가·내보내기, real_towel, fix_spread, sim_package
+ui/                       브라우저 통합 조작판 서버·프론트엔드 (포트 7070)
+specs/                    요구사항·시험 명세 (SPEC-000 – SPEC-400)
+examples/                 리치·수건 크기 상한·배치 오차·안내 그림 계산 스크립트
+docs/                     선행 문헌 조사, 실기 수건 접기 기록, 안내 영상·그림, CSV 양식
+report/                   종합 개발 보고서 및 실기 수건 접기 실험 보고서
+presentation/             발표용 HTML 슬라이드 덱 및 발표 대본
+single-arm-il/            한 팔 모방학습 체험 기록 및 설치 스크립트
+archive/                  초기 매듭·웍질 계획서
+```
 
 ## 필요한 것
 
@@ -43,7 +96,7 @@ cd omx-dual-arm
 
 팔이 켜지면 모터 상태 기록(온도, 부하·전류, 하드웨어 오류, 공급 전압)도 켜진다. 팔을 구동하는 동안에는 다른 터미널에서 `./omx monitor`를 띄워 둔다. 60 °C 이상, 하드웨어 오류, 읽기 실패, 기록 끊김이 생기면 크게 알린다. 알림이 나오면 PLAN.md 2단계의 즉시 멈추는 기준대로 사람이 멈춘다. 기록은 `./omx stop` 때 `configs/sets.yaml`의 `data_dir` 아래 `monitor/`로 복사된다. 가상 하드웨어에는 모터 상태가 없어 기록을 켜지 않는다. `./omx start --no-monitor`는 기록을 켜지 않는다. 기록이 제어 주기에 주는 영향을 잴 때만 쓴다.
 
-리더는 USB 전원으로 돈다. 리더 모터의 최저 전압은 공장값 3.5 V 대신 3.2 V로 켤 때마다 적는다(`LEADER_MIN_VOLTAGE`). USB 전압이 낮은 보드에서 그리퍼가 벌어진 자리로 돌아가려 힘을 쓰는 동안 전압이 3.5 V 밑으로 내려가면, 끝쪽 모터가 입력 전압 오류로 힘을 놓아 그리퍼가 벌어진 자리로 돌아가지 않기 때문이다. 리더 모터 LED가 깜빡이면 이 오류가 걸린 것이다. 오류는 리더 USB를 뽑았다 꽂아야 풀린다. 자주 걸리면 리더 USB를 PC 본체 포트에 직접 꽂거나 케이블을 바꾼다.
+리더는 USB 전원으로 돈다. 리더 모터의 최저 전압은 공장값 3.5 V 대신 3.2 V로 켤 때마다 URDF에 반영하도록 설정한다(`LEADER_MIN_VOLTAGE`; 실제 모터 EEPROM 기록과 복원력 회복은 실기 구동에서 확인한다). USB 전압이 낮은 보드에서 그리퍼가 벌어진 자리로 돌아가려 힘을 쓰는 동안 전압이 3.5 V 밑으로 내려가면, 끝쪽 모터가 입력 전압 오류로 힘을 놓아 그리퍼가 벌어진 자리로 돌아가지 않기 때문이다. 리더 모터 LED가 깜빡이면 이 오류가 걸린 것이다. 오류는 리더 USB를 뽑았다 꽂아야 풀린다. 자주 걸리면 리더 USB를 PC 본체 포트에 직접 꽂거나 케이블을 바꾼다.
 
 한 세트만 켜려면 이름을 붙인다.
 

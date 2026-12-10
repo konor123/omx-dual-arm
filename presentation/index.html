@@ -1,0 +1,1024 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>OMX 양팔 수건 개기 프로젝트</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css">
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{font-family:Pretendard,"Noto Sans CJK KR","NanumSquare","NanumGothic",sans-serif}
+
+/* ---------- slide canvas (1280x720 fixed) ---------- */
+.slide{
+  --ink:#16181d; --sub:#5b6170; --line:#d9dce2; --soft:#eef0f3;
+  --acc:#0a6c74; --acc-soft:#e3f1f2; --warn:#b45309; --warn-soft:#fef3c7;
+  position:relative;width:1280px;height:720px;overflow:hidden;
+  background:#fff;color:var(--ink);padding:52px 72px 48px;
+  font-family:Pretendard,"Noto Sans CJK KR","NanumSquare","NanumGothic",sans-serif;
+  font-size:19px;line-height:1.48;letter-spacing:-.01em;word-break:keep-all;
+}
+.slide .kicker{font-size:15px;font-weight:700;color:var(--acc);letter-spacing:.02em;margin:0 0 6px}
+.slide h2{font-size:34px;font-weight:800;letter-spacing:-.025em;line-height:1.22;margin:0 0 24px}
+.slide h3{font-size:20px;font-weight:700;margin:0 0 10px;color:var(--ink)}
+.slide p{margin:0}
+.slide .sub{color:var(--sub)}
+.slide .acc{color:var(--acc)}
+.slide .warn{color:var(--warn)}
+.slide b,.slide strong{font-weight:700}
+.slide code{font-family:"JetBrains Mono",ui-monospace,Menlo,Consolas,monospace;font-size:.85em;color:var(--sub);background:#f4f5f7;padding:1px 5px;border-radius:3px}
+.slide .cap{font-size:14.5px;color:var(--sub);margin-top:8px;line-height:1.45}
+.slide img{display:block;max-width:100%}
+.slide svg{display:block;max-width:100%;height:auto}
+
+/* ruled list */
+.slide ul.rl{list-style:none;margin:0;padding:0;border-top:1px solid var(--line)}
+.slide ul.rl>li{padding:10px 0;border-bottom:1px solid var(--line);font-size:18px;line-height:1.45}
+.slide ul.rl>li .k{display:block;font-size:14.5px;color:var(--sub);font-weight:700;margin-bottom:2px}
+.slide ul.rl.tight>li{padding:7px 0;font-size:17px}
+.slide ol.steps{list-style:none;margin:0;padding:0;counter-reset:st;border-top:1px solid var(--line)}
+.slide ol.steps>li{counter-increment:st;display:grid;grid-template-columns:34px 1fr;padding:9px 0;border-bottom:1px solid var(--line);font-size:18px;line-height:1.42}
+.slide ol.steps>li::before{content:counter(st);font-weight:800;color:var(--acc);font-size:18px}
+.slide ol.steps>li .r{display:block;font-size:15.5px;color:var(--sub);margin-top:2px}
+
+/* ruled table */
+.slide table{border-collapse:collapse;width:100%;font-size:17px}
+.slide th{font-size:14.5px;font-weight:700;color:var(--sub);text-align:left;padding:0 12px 8px 0;border-bottom:1.5px solid var(--ink)}
+.slide td{padding:9px 12px 9px 0;border-bottom:1px solid var(--line);vertical-align:top;line-height:1.42}
+.slide tr.hl td{color:var(--acc);font-weight:700;border-bottom:2px solid var(--acc)}
+.slide td.nw,.slide th.nw{white-space:nowrap}
+.slide td.num,.slide th.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+
+.slide .row{display:grid;gap:36px;align-items:start}
+.slide .note-line{margin-top:14px;padding-top:10px;border-top:1.5px solid var(--ink);font-size:16.5px;line-height:1.45}
+.slide .note-warn{margin-top:12px;padding:10px 14px;border-left:3px solid var(--warn);background:#fffbeb;font-size:15.5px;line-height:1.45;color:var(--ink)}
+
+/* video placeholder slot */
+.vid{position:relative;width:100%;aspect-ratio:16/9;background:#eef0f3;border:1.5px dashed #b7bdc8;overflow:hidden}
+.vid .ph{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;text-align:center;padding:18px}
+.vid .ph svg{width:48px;height:48px}
+.vid .ph b{font-size:17.5px;color:#16181d;font-weight:700}
+.vid .ph .slot{font-size:12.5px;color:#6e7585;font-family:"JetBrains Mono",ui-monospace,Menlo,Consolas,monospace}
+.vid video{position:absolute;inset:0;width:100%;height:100%;background:#000;display:none}
+.vid.ready{border:0;background:#000}
+.vid.ready video{display:block}
+.vid img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000;display:none}
+.vid.ready img{display:block}
+.vid.ready .ph{display:none}
+
+/* ---------- modes ---------- */
+html.mode-deck,html.mode-deck body{height:100%;overflow:hidden;background:#0e0f12}
+html.mode-deck .frame{position:absolute;left:0;top:0;width:1280px;height:720px;transform-origin:0 0;display:none}
+html.mode-deck .frame.on{display:block}
+
+html.mode-all body{background:var(--background,#eceef1);color:var(--foreground,#16181d);padding:16px}
+html.mode-all .frame{position:relative;width:100%;max-width:1280px;margin:0 auto 14px;overflow:hidden;border:1px solid var(--border,#d4d7dd);background:#fff}
+html.mode-all .frame>.slide{position:absolute;left:0;top:0;transform-origin:0 0}
+
+/* nav */
+#nav{position:fixed;right:14px;bottom:12px;display:flex;align-items:center;gap:4px;padding:4px 6px;background:rgba(20,22,26,.76);color:#fff;font:600 13px/1 Pretendard,sans-serif;border-radius:6px;opacity:0;transition:opacity .25s;z-index:10;user-select:none}
+#nav.show{opacity:1}
+#nav button{all:unset;cursor:pointer;padding:6px 8px;border-radius:4px;color:#fff}
+#nav button:hover{background:rgba(255,255,255,.16)}
+#nav .cnt{min-width:58px;text-align:center;font-variant-numeric:tabular-nums}
+html.mode-all #nav{display:none}
+
+@media print{
+  @page{size:1280px 720px;margin:0}
+  html,body{height:auto!important;overflow:visible!important;background:#fff!important;padding:0!important}
+  .frame{position:static!important;display:block!important;transform:none!important;width:1280px!important;height:720px!important;margin:0!important;border:0!important;break-after:page;page-break-after:always}
+  .frame>.slide{position:static!important;transform:none!important}
+  #nav{display:none!important}
+}
+
+/* ---------- per-slide ---------- */
+.s-cover{padding:60px 72px 48px;display:flex;flex-direction:column;justify-content:space-between}
+.s-cover .kicker{font-size:17px;margin-bottom:8px}
+.s-cover h1{font-size:66px;font-weight:800;letter-spacing:-.035em;line-height:1.06;margin:0 0 14px}
+.s-cover .lead{font-size:23px;line-height:1.45;color:var(--sub)}
+.s-cover .kpis{display:grid;grid-template-columns:repeat(3,1fr);gap:28px;border-top:2px solid var(--ink);padding-top:16px}
+.s-cover .kpis .lbl{font-size:14px;font-weight:700;color:var(--acc);margin-bottom:4px}
+.s-cover .kpis .val{font-size:21px;font-weight:800;line-height:1.3}
+.s-cover .kpis .desc{font-size:15px;color:var(--sub);margin-top:3px}
+
+.s-topic .cols{display:grid;grid-template-columns:1fr 1fr;gap:36px;margin-top:22px}
+.s-geom .row{grid-template-columns:520px 1fr}
+.s-arch .cmds{display:grid;grid-template-columns:repeat(5,1fr);gap:14px;margin-top:16px;border-top:1.5px solid var(--ink);padding-top:12px}
+.s-arch .cmds .c-name{font-weight:800;font-size:16px;color:var(--acc)}
+.s-arch .cmds .c-desc{font-size:14.5px;color:var(--sub);margin-top:3px;line-height:1.38}
+.s-safety .row{grid-template-columns:480px 1fr}
+.s-panel .row{grid-template-columns:540px 1fr}
+.s-base .row{grid-template-columns:580px 1fr}
+.s-calib .row{grid-template-columns:500px 1fr}
+.s-demo .row{grid-template-columns:520px 1fr}
+.s-trials .row{grid-template-columns:610px 1fr}
+.s-ft3 .row{grid-template-columns:560px 1fr}
+.s-verify .row{grid-template-columns:570px 1fr}
+.s-next .row{grid-template-columns:560px 1fr}
+</style>
+</head>
+<body>
+<main id="deck">
+
+<!-- 1 cover -->
+<section class="slide s-cover">
+  <div>
+    <p class="kicker">ROBOTIS OMX × 2 · ROS 2 · Cyclo Intelligence · LeRobot ACT</p>
+    <h1>OMX 양팔 수건 개기</h1>
+    <p class="lead">두 세트 단일 도메인 통합 구동, 다층 안전 계층, 실제 카메라 모방학습까지</p>
+  </div>
+
+  <svg viewBox="0 0 1136 225" aria-label="양팔 OMX 작업대 배치 개요">
+    <rect x="0" y="0" width="1136" height="225" fill="#f8f9fb" stroke="#d9dce2" stroke-width="1"/>
+    <!-- Left schematic: Top view 270mm -->
+    <text x="26" y="28" font-size="14" font-weight="700" fill="#0a6c74">작업대 평면 배치 (실측 축 간격 270 mm)</text>
+    <rect x="70" y="46" width="380" height="110" fill="#eef0f3" stroke="#b7bdc8" stroke-width="1"/>
+    <rect x="145" y="64" width="230" height="72" fill="#e3f1f2" stroke="#0a6c74" stroke-width="2"/>
+    <text x="260" y="97" font-size="14" font-weight="700" text-anchor="middle" fill="#16181d">수건 (300 × 215 / 300 × 300 mm)</text>
+    <text x="260" y="117" font-size="12.5" text-anchor="middle" fill="#5b6170">Y 150 – 365 mm (정규) · 매트 위 5 mm</text>
+    <!-- Followers -->
+    <rect x="139" y="164" width="28" height="24" rx="3" fill="#0a6c74"/>
+    <text x="153" y="180" font-size="11.5" font-weight="700" text-anchor="middle" fill="#fff">FL</text>
+    <text x="153" y="206" font-size="12" text-anchor="middle" fill="#5b6170">(−135, 0)</text>
+    <rect x="353" y="164" width="28" height="24" rx="3" fill="#0a6c74"/>
+    <text x="367" y="180" font-size="11.5" font-weight="700" text-anchor="middle" fill="#fff">FR</text>
+    <text x="367" y="206" font-size="12" text-anchor="middle" fill="#5b6170">(+135, 0)</text>
+    <line x1="167" y1="176" x2="353" y2="176" stroke="#16181d" stroke-width="1.2" stroke-dasharray="4 3"/>
+    <rect x="225" y="166" width="70" height="18" fill="#f8f9fb"/>
+    <text x="260" y="180" font-size="12.5" font-weight="700" text-anchor="middle" fill="#16181d">270 mm</text>
+    <!-- +Y arrow -->
+    <line x1="36" y1="160" x2="36" y2="62" stroke="#5b6170" stroke-width="1.5"/>
+    <polygon points="36,54 31,64 41,64" fill="#5b6170"/>
+    <text x="36" y="48" font-size="12" font-weight="700" text-anchor="middle" fill="#5b6170">+Y</text>
+
+    <!-- Divider -->
+    <line x1="510" y1="20" x2="510" y2="205" stroke="#d9dce2" stroke-width="1"/>
+
+    <!-- Right schematic: End-to-end pipeline -->
+    <text x="538" y="26" font-size="14" font-weight="700" fill="#0a6c74">통합 소프트웨어 · 학습 파이프라인</text>
+    <!-- Upper lane: Leader direct -->
+    <rect x="538" y="42" width="130" height="40" rx="4" fill="#fff" stroke="#16181d" stroke-width="1.5"/>
+    <text x="603" y="66" font-size="13.5" font-weight="700" text-anchor="middle" fill="#16181d">리더 (조종)</text>
+    <line x1="668" y1="62" x2="872" y2="62" stroke="#16181d" stroke-width="1.5"/>
+    <polygon points="878,62 869,57 869,67" fill="#16181d"/>
+    <text x="773" y="54" font-size="11.5" text-anchor="middle" fill="#5b6170">직접 전달 · dual_relay 녹화 병렬</text>
+
+    <!-- Lower lane: Cyclo inference -> Gate -->
+    <rect x="538" y="92" width="130" height="40" rx="4" fill="#fff" stroke="#b45309" stroke-width="1.5"/>
+    <text x="603" y="116" font-size="13.5" font-weight="700" text-anchor="middle" fill="#16181d">Cyclo 추론</text>
+    <line x1="668" y1="112" x2="698" y2="112" stroke="#b45309" stroke-width="1.5"/>
+    <polygon points="704,112 695,107 695,117" fill="#b45309"/>
+    <rect x="704" y="92" width="136" height="40" rx="4" fill="#fef3c7" stroke="#b45309" stroke-width="1.5"/>
+    <text x="772" y="116" font-size="13.5" font-weight="700" text-anchor="middle" fill="#b45309">정책 명령 관문</text>
+    <line x1="840" y1="112" x2="872" y2="112" stroke="#b45309" stroke-width="1.5"/>
+    <polygon points="878,112 869,107 869,117" fill="#b45309"/>
+
+    <!-- Shared guards + Follower -->
+    <rect x="878" y="42" width="132" height="90" rx="4" fill="#e3f1f2" stroke="#0a6c74" stroke-width="1.5"/>
+    <text x="944" y="80" font-size="14" font-weight="700" text-anchor="middle" fill="#16181d">바닥 · 충돌 방지</text>
+    <text x="944" y="102" font-size="12" text-anchor="middle" fill="#5b6170">3 mm IK · 캡슐 20 mm</text>
+
+    <line x1="1010" y1="87" x2="1034" y2="87" stroke="#0a6c74" stroke-width="1.5"/>
+    <polygon points="1040,87 1031,82 1031,92" fill="#0a6c74"/>
+
+    <rect x="1040" y="42" width="76" height="90" rx="4" fill="#0a6c74"/>
+    <text x="1078" y="80" font-size="14" font-weight="700" text-anchor="middle" fill="#fff">팔로워</text>
+    <text x="1078" y="102" font-size="11.5" text-anchor="middle" fill="#e3f1f2">2 × 6 DoF</text>
+
+    <rect x="538" y="148" width="578" height="52" rx="4" fill="#fff" stroke="#d9dce2" stroke-width="1"/>
+    <text x="556" y="169" font-size="14" font-weight="700" fill="#0a6c74">실기 진전 (2026-12-07)</text>
+    <text x="556" y="189" font-size="13.5" fill="#16181d">위 카메라 3D 보정 3.0 mm → 사람 시연 27개(26/27 성공) → fix_spread 보정(ft3) → 10차 현장 성공</text>
+  </svg>
+
+  <div class="kpis">
+    <div>
+      <div class="lbl">시스템 · 안전 통합</div>
+      <div class="val">./omx + 브라우저 조작판</div>
+      <div class="desc">바닥 3 mm IK · 캡슐 충돌 방지 · 모터 감시 · 관문</div>
+    </div>
+    <div>
+      <div class="lbl">자동화 단위 시험</div>
+      <div class="val">246 / 247 통과 (1 건너뜀)</div>
+      <div class="desc">5개 묶음 pytest 검증 (OpenCV 부재 1건 제외)</div>
+    </div>
+    <div>
+      <div class="lbl">실기 수건 개기 (300 × 300 mm)</div>
+      <div class="val">10차 현장 육안 관찰 성공</div>
+      <div class="desc">단, 원격 단절로 정지 전달·관문 통계·자동 판정·반복률은 미확인</div>
+    </div>
+  </div>
+</section>
+
+<!-- 2 topic -->
+<section class="slide s-topic">
+  <p class="kicker">01 과제 선정과 방향</p>
+  <h2>매듭·웍질을 거쳐 수건 개기를 정하고, 구겨진 시작은 분리했다</h2>
+
+  <table>
+    <thead>
+      <tr>
+        <th class="nw">검토 순서</th>
+        <th>후보 과제</th>
+        <th>선행 사례 · 제약 판단</th>
+        <th class="nw">결정</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td class="nw">11-30</td>
+        <td><strong>끈 매듭짓기</strong> (지그 고정 → 자유 끈)</td>
+        <td>공중 미세 파지 난도가 높음 (ALOHA Unleashed 5,133회, ACT 벨크로 끈 100회 20%)</td>
+        <td class="nw">보류 (archive)</td>
+      </tr>
+      <tr>
+        <td class="nw">11-30 – 12-02</td>
+        <td><strong>양팔 웍질 + 재료 투입</strong></td>
+        <td>범용 충돌 방지 패키지 선행 구축을 위해 계획 일시 유보</td>
+        <td class="nw">보류 (archive)</td>
+      </tr>
+      <tr class="hl">
+        <td class="nw">12-03 –</td>
+        <td><strong>펼쳐진 수건 개기</strong> (나란한 양팔 배치)</td>
+        <td>양손 거울 대칭 동작으로 텔레옵 속도·일관성 확보 가능, 기본 목표 달성 후 확장</td>
+        <td class="nw">최종 채택</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <div class="cols">
+    <div>
+      <h3>선행 조사 및 혼합안 검토 결론</h3>
+      <ul class="rl tight">
+        <li><span class="k">혼합안 원문 대조</span>인용 논문(Video2Policy 등)은 강체·휴머노이드 중심이며 5자유도 저속 팔의 sim-to-real 펼치기 근거가 부족함 → 구겨진 시작은 7단계(C3)로 분리</li>
+        <li><span class="k">OMX 적합 동작</span>최대 리치 400 mm·가반하중 100–250 g 제약으로 고속 털기(FlingBot) 대신 작업대 위 준정적 집기·끌기 채택</li>
+      </ul>
+    </div>
+    <div>
+      <h3>시뮬레이터 후보 실측 시험 (12-03 – 12-04)</h3>
+      <ul class="rl tight">
+        <li><span class="k">Isaac Sim</span>최소 사양(RAM 32 GB, VRAM 16 GB)이 제어 PC(16 GB / 12 GB)를 초과해 제외</li>
+        <li><span class="k">Newton 1.8.0 · Genesis World 1.5.0</span>Newton CPU 시험은 실시간 1/100(0.593 fps). Genesis AMD RX 6700 XT(TheRock)는 정점 고정만 가능, 마찰 파지(IPC)는 NVIDIA CUDA 필수</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<!-- 3 geometry -->
+<section class="slide s-geom">
+  <p class="kicker">02 목표 · 작업대 배치 · 기하 설계</p>
+  <h2>5자유도 팔의 닿는 범위에서 수건 크기와 배치를 거꾸로 정했다</h2>
+
+  <div class="row">
+    <svg viewBox="0 0 520 440" aria-label="270 mm 양팔 작업대 배치 및 도달 범위">
+      <rect x="0" y="0" width="520" height="440" fill="#f8f9fb" stroke="#d9dce2"/>
+      <!-- Mat -->
+      <rect x="52" y="34" width="416" height="308" fill="#eef0f3" stroke="#b7bdc8" stroke-width="1"/>
+      <text x="64" y="54" font-size="12.5" fill="#5b6170">매트 (작업판 위 Z 5 mm)</text>
+      <!-- Reach band -->
+      <line x1="60" y1="68" x2="460" y2="68" stroke="#0a6c74" stroke-width="1.2" stroke-dasharray="5 4"/>
+      <text x="454" y="62" font-size="12" text-anchor="end" font-weight="700" fill="#0a6c74">최대 도달 Y 386 mm (그리퍼 30°)</text>
+      <line x1="60" y1="292" x2="460" y2="292" stroke="#5b6170" stroke-width="1.2" stroke-dasharray="3 3"/>
+      <text x="454" y="309" font-size="12" text-anchor="end" fill="#5b6170">최소 도달 Y 110 mm (자기 베이스 간섭 한계)</text>
+
+      <!-- 300x300 real towel outline -->
+      <rect x="115" y="88" width="290" height="196" fill="none" stroke="#b45309" stroke-width="1.5" stroke-dasharray="6 4"/>
+      <text x="402" y="106" font-size="12" text-anchor="end" font-weight="700" fill="#b45309">실기 수건 300 × 300 mm</text>
+
+      <!-- 300x215 planned towel -->
+      <rect x="115" y="122" width="290" height="142" fill="#e3f1f2" stroke="#0a6c74" stroke-width="2"/>
+      <text x="260" y="180" font-size="15" font-weight="800" text-anchor="middle" fill="#16181d">기본 목표 300 × 215 mm</text>
+      <text x="260" y="201" font-size="12.5" text-anchor="middle" fill="#0a6c74">반 접기(먼 변 Y 350 → 165) → 3단 접기(Y 203.75)</text>
+      <text x="260" y="221" font-size="12.5" text-anchor="middle" fill="#5b6170">최종 100 × 107.5 mm (6겹) · 두 팔 최소 간격 75 mm</text>
+
+      <!-- Waiting pose -->
+      <circle cx="130" cy="264" r="6" fill="#0a6c74"/>
+      <circle cx="390" cy="264" r="6" fill="#0a6c74"/>
+      <text x="142" y="253" font-size="11.5" text-anchor="start" fill="#0a6c74">대기 (Y 150, Z 120)</text>
+
+      <!-- Bases at Y=0 -->
+      <line x1="20" y1="352" x2="500" y2="352" stroke="#d9dce2" stroke-width="1"/>
+      <rect x="112" y="340" width="36" height="26" rx="4" fill="#16181d"/>
+      <text x="130" y="357" font-size="12" font-weight="700" text-anchor="middle" fill="#fff">FL</text>
+      <text x="130" y="384" font-size="12.5" text-anchor="middle" fill="#5b6170">(−135, 0, 0)</text>
+
+      <rect x="372" y="340" width="36" height="26" rx="4" fill="#16181d"/>
+      <text x="390" y="357" font-size="12" font-weight="700" text-anchor="middle" fill="#fff">FR</text>
+      <text x="390" y="384" font-size="12.5" text-anchor="middle" fill="#5b6170">(+135, 0, 0)</text>
+
+      <line x1="152" y1="353" x2="368" y2="353" stroke="#0a6c74" stroke-width="1.5"/>
+      <rect x="220" y="343" width="80" height="20" fill="#f8f9fb"/>
+      <text x="260" y="358" font-size="13" font-weight="800" text-anchor="middle" fill="#0a6c74">270 mm</text>
+
+      <text x="260" y="422" font-size="13" text-anchor="middle" fill="#5b6170">리더 LL·LR (계획 출발값 Y −500 mm, 동일 +Y 방향)</text>
+    </svg>
+
+    <div>
+      <ul class="rl">
+        <li><span class="k">나란한 배치 근거</span>OMX-F는 손목 좌우 회전(yaw) 축이 없어 그리퍼가 늘 베이스에서 뻗는 방향을 봄. 네 팔 모두 1번 관절 0°가 +Y가 되게 고정해 엔코더 경계를 뒤로 보냄</li>
+        <li><span class="k">실측 축 간격과 도달 범위</span>2026-12-05 축 간격 <b>270 mm</b> 실측. 1번 관절 0°·매트 위 도달 범위는 그리퍼 30° <b>214–386 mm</b>, 수직 90° <b>110–280 mm</b>(각도 합산 <b>110–386 mm</b>)</li>
+        <li><span class="k">수건 크기 상한 (towel_size_limit.py)</span>한 각도로 반·3단 접기 기준 가로 300 mm일 때 세로 상한 <b>234.9 mm</b>, 동시 확장 상한 <b>520 × 227 mm</b></li>
+        <li><span class="k">정규 목표 vs 실기 트랙</span>계획 기본 목표(300 × 215 mm, 반 접기→3단 접기, 90초 내·최종 평가 ≥21/30 70%)와 별도로 현장에서 300 × 300 mm 반씩 두 번 접기 트랙을 진행(초기 위치에 따라 조건부 당기기 <code>need_drag</code>)</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<!-- 4 architecture -->
+<section class="slide s-arch">
+  <p class="kicker">03 양팔 통합 구동과 ROS 2 배선</p>
+  <h2>단일 명령 ./omx로 구동하고, 녹화와 추론의 명령 방향을 분리했다</h2>
+
+  <svg viewBox="0 0 1136 286" aria-label="ROS 2 녹화 및 추론 토픽 배선도">
+    <rect x="0" y="0" width="1136" height="286" fill="#f8f9fb" stroke="#d9dce2"/>
+
+    <!-- Lane 1: Record -->
+    <text x="24" y="34" font-size="14" font-weight="800" fill="#0a6c74">[리더 조종 / 녹화 모드]</text>
+    <rect x="24" y="48" width="214" height="54" rx="4" fill="#fff" stroke="#16181d" stroke-width="1.5"/>
+    <text x="131" y="72" font-size="14" font-weight="700" text-anchor="middle" fill="#16181d">/&lt;arm&gt;/leader/joint_trajectory</text>
+    <text x="131" y="90" font-size="12" text-anchor="middle" fill="#5b6170">리더 명령 (맵 적용 후)</text>
+
+    <line x1="238" y1="75" x2="274" y2="75" stroke="#16181d" stroke-width="1.5"/>
+    <polygon points="280,75 271,70 271,80" fill="#16181d"/>
+
+    <rect x="280" y="48" width="212" height="54" rx="4" fill="#e3f1f2" stroke="#0a6c74" stroke-width="1.5"/>
+    <text x="386" y="72" font-size="14" font-weight="700" text-anchor="middle" fill="#0a6c74">dual_relay.py (record)</text>
+    <text x="386" y="90" font-size="12" text-anchor="middle" fill="#5b6170">관절명 left_ · right_ 접두사</text>
+
+    <line x1="492" y1="75" x2="528" y2="75" stroke="#16181d" stroke-width="1.5"/>
+    <polygon points="534,75 525,70 525,80" fill="#16181d"/>
+
+    <rect x="534" y="48" width="246" height="54" rx="4" fill="#fff" stroke="#16181d" stroke-width="1.5"/>
+    <text x="657" y="72" font-size="14" font-weight="700" text-anchor="middle" fill="#16181d">/omx_dual/&lt;arm&gt;/joint_trajectory</text>
+    <text x="657" y="90" font-size="12" text-anchor="middle" fill="#5b6170">Cyclo MCAP 행동 기록 (15 fps 변환)</text>
+
+    <!-- Branch down to guards -->
+    <line x1="131" y1="102" x2="131" y2="142" stroke="#16181d" stroke-width="1.5"/>
+    <line x1="131" y1="142" x2="546" y2="142" stroke="#16181d" stroke-width="1.5"/>
+    <polygon points="552,142 543,137 543,147" fill="#16181d"/>
+
+    <!-- Lane 2: Inference -->
+    <text x="24" y="200" font-size="14" font-weight="800" fill="#b45309">[정책 추론 모드 (--no-leader)]</text>
+    <rect x="24" y="212" width="260" height="54" rx="4" fill="#fff" stroke="#b45309" stroke-width="1.5"/>
+    <text x="154" y="236" font-size="14" font-weight="700" text-anchor="middle" fill="#16181d">/omx_dual/&lt;arm&gt;/joint_trajectory</text>
+    <text x="154" y="254" font-size="12" text-anchor="middle" fill="#5b6170">Cyclo 추론 (ACT / SmolVLA, 15 Hz)</text>
+
+    <line x1="284" y1="239" x2="316" y2="239" stroke="#b45309" stroke-width="1.5"/>
+    <polygon points="322,239 313,234 313,244" fill="#b45309"/>
+
+    <rect x="322" y="212" width="186" height="54" rx="4" fill="#fef3c7" stroke="#b45309" stroke-width="1.5"/>
+    <text x="415" y="236" font-size="14" font-weight="700" text-anchor="middle" fill="#b45309">policy_gate.py</text>
+    <text x="415" y="254" font-size="12" text-anchor="middle" fill="#5b6170">짝짓기·한계·속도·정지 감시</text>
+
+    <line x1="508" y1="239" x2="564" y2="239" stroke="#b45309" stroke-width="1.5"/>
+    <line x1="564" y1="239" x2="564" y2="176" stroke="#b45309" stroke-width="1.5"/>
+    <polygon points="564,170 559,179 569,179" fill="#b45309"/>
+    <text x="554" y="196" font-size="12" font-weight="700" text-anchor="end" fill="#b45309">→ /&lt;arm&gt;/leader/joint_trajectory</text>
+
+    <!-- Shared Safety + Follower -->
+    <rect x="554" y="114" width="212" height="54" rx="4" fill="#e3f1f2" stroke="#0a6c74" stroke-width="1.8"/>
+    <text x="660" y="138" font-size="14" font-weight="700" text-anchor="middle" fill="#0a6c74">omx_floor_guard (기본 켜짐)</text>
+    <text x="660" y="156" font-size="12" text-anchor="middle" fill="#5b6170">바닥 +3 mm 상향 IK 투영</text>
+
+    <line x1="766" y1="141" x2="796" y2="141" stroke="#0a6c74" stroke-width="1.5"/>
+    <polygon points="802,141 793,136 793,146" fill="#0a6c74"/>
+
+    <rect x="802" y="114" width="170" height="54" rx="4" fill="#fff" stroke="#0a6c74" stroke-width="1.5" stroke-dasharray="5 3"/>
+    <text x="887" y="138" font-size="13.5" font-weight="700" text-anchor="middle" fill="#16181d">omx_collision_guard</text>
+    <text x="887" y="156" font-size="12" text-anchor="middle" fill="#5b6170">선택 (--guard), 캡슐 검사</text>
+
+    <line x1="972" y1="141" x2="1002" y2="141" stroke="#0a6c74" stroke-width="1.5"/>
+    <polygon points="1008,141 999,136 999,146" fill="#0a6c74"/>
+
+    <rect x="1008" y="114" width="106" height="54" rx="4" fill="#0a6c74"/>
+    <text x="1061" y="138" font-size="14" font-weight="700" text-anchor="middle" fill="#fff">팔로워 × 2</text>
+    <text x="1061" y="156" font-size="11.5" text-anchor="middle" fill="#e3f1f2">arm_controller</text>
+
+    <!-- Feedback -->
+    <path d="M1061 168 L1061 242 L840 242" fill="none" stroke="#5b6170" stroke-width="1.3" stroke-dasharray="4 3"/>
+    <polygon points="834,242 843,237 843,247" fill="#5b6170"/>
+    <rect x="610" y="218" width="224" height="46" rx="4" fill="#fff" stroke="#5b6170" stroke-width="1.2"/>
+    <text x="722" y="238" font-size="13" font-weight="700" text-anchor="middle" fill="#16181d">dual_relay.py (state)</text>
+    <text x="722" y="254" font-size="11.5" text-anchor="middle" fill="#5b6170">/omx_dual/&lt;arm&gt;/joint_states</text>
+  </svg>
+
+  <div class="cmds">
+    <div>
+      <div class="c-name">./omx setup · ports</div>
+      <div class="c-desc">컨테이너·패치 설치 및 보드·카메라 포트 식별</div>
+    </div>
+    <div>
+      <div class="c-name">./omx start</div>
+      <div class="c-desc">Zenoh·카메라·팔·감시·웹 기동 (<code>--no-leader</code>, <code>--guard</code>)</div>
+    </div>
+    <div>
+      <div class="c-name">./omx pose &lt;이름&gt;</div>
+      <div class="c-desc"><code>--guard</code> 상태에서 안전 자세 순차 이동</div>
+    </div>
+    <div>
+      <div class="c-name">./omx guard · joints</div>
+      <div class="c-desc">비구동 좌표·간격 확인 및 관절·전압 읽기</div>
+    </div>
+    <div>
+      <div class="c-name">./omx panel · stop</div>
+      <div class="c-desc">통합 조작판(7070) 실행 및 로그 보관 종료</div>
+    </div>
+  </div>
+</section>
+
+<!-- 5 safety -->
+<section class="slide s-safety">
+  <p class="kicker">04 다층 안전 · 보호 계층</p>
+  <h2>바닥 3 mm 투영 · 캡슐 충돌 방지 · 1번 관절 검사 · 명령 관문</h2>
+
+  <div class="row">
+    <svg viewBox="0 0 480 430" aria-label="바닥 충돌 방지 및 두 팔 충돌 방지 원리">
+      <rect x="0" y="0" width="480" height="430" fill="#f8f9fb" stroke="#d9dce2"/>
+      <!-- Top: Floor Guard -->
+      <text x="20" y="28" font-size="14" font-weight="800" fill="#0a6c74">1. 바닥 충돌 방지 (omx_floor_guard)</text>
+      <line x1="28" y1="158" x2="452" y2="158" stroke="#16181d" stroke-width="2"/>
+      <text x="32" y="176" font-size="12" text-anchor="start" fill="#5b6170">바닥면 (z = 0 mm)</text>
+      <line x1="28" y1="138" x2="452" y2="138" stroke="#0a6c74" stroke-width="1.5" stroke-dasharray="5 4"/>
+      <text x="448" y="132" font-size="12" font-weight="700" text-anchor="end" fill="#0a6c74">허용 하한 (margin +3 mm)</text>
+
+      <!-- Arm joints original (below floor) -->
+      <polyline points="78,158 78,94 176,68 238,128 292,166" fill="none" stroke="#b45309" stroke-width="3" stroke-dasharray="4 3"/>
+      <circle cx="292" cy="166" r="5" fill="#b45309"/>
+      <text x="304" y="174" font-size="12" font-weight="700" fill="#b45309">원 명령 (바닥 아래)</text>
+
+      <!-- Arm joints projected (lifted) -->
+      <polyline points="78,158 78,90 176,56 238,108 292,138" fill="none" stroke="#0a6c74" stroke-width="3.5"/>
+      <circle cx="292" cy="138" r="5" fill="#0a6c74"/>
+      <line x1="292" y1="162" x2="292" y2="144" stroke="#0a6c74" stroke-width="2"/>
+      <polygon points="292,140 288,147 296,147" fill="#0a6c74"/>
+      <text x="200" y="48" font-size="12.5" font-weight="700" fill="#0a6c74">수직 상향 IK (x·y·기울기 보존)</text>
+      <text x="28" y="200" font-size="12" fill="#5b6170">※ 거의 끝까지 뻗은 자세는 2–4번 관절 최소 변경으로 3 mm 확보</text>
+
+      <line x1="16" y1="218" x2="464" y2="218" stroke="#d9dce2" stroke-width="1"/>
+
+      <!-- Bottom: Collision Guard -->
+      <text x="20" y="246" font-size="14" font-weight="800" fill="#0a6c74">2. 두 팔 충돌 방지 (omx_collision_guard)</text>
+      <!-- Left Capsule -->
+      <rect x="52" y="294" width="152" height="36" rx="18" fill="#e3f1f2" stroke="#0a6c74" stroke-width="2"/>
+      <text x="128" y="317" font-size="13" font-weight="700" text-anchor="middle" fill="#16181d">왼팔 캡슐</text>
+      <!-- Right Capsule -->
+      <rect x="276" y="294" width="152" height="36" rx="18" fill="#e3f1f2" stroke="#0a6c74" stroke-width="2"/>
+      <text x="352" y="317" font-size="13" font-weight="700" text-anchor="middle" fill="#16181d">오른팔 캡슐</text>
+
+      <line x1="204" y1="312" x2="276" y2="312" stroke="#b45309" stroke-width="2"/>
+      <text x="240" y="282" font-size="12.5" font-weight="700" text-anchor="middle" fill="#b45309">최단 거리 측정</text>
+      <text x="240" y="358" font-size="12.5" font-weight="700" text-anchor="middle" fill="#16181d">&lt; 20 mm (clearance) : 명령 거부·유지 (hold)</text>
+      <text x="240" y="380" font-size="12.5" font-weight="700" text-anchor="middle" fill="#b45309">&lt; 10 mm (stop_clearance, drift 3) : 두 팔 정지</text>
+      <text x="240" y="408" font-size="12" text-anchor="middle" fill="#5b6170">12-05 이후 기본 꺼짐 (--guard 시 활성) · 50 Hz 속도 외삽</text>
+    </svg>
+
+    <ul class="rl">
+      <li><span class="k">1번 관절 검사 · 연결 가드 (connect_guard.py)</span>팔로워 이동 전·리더 연결 전(0.5 rad 일치)·<code>--no-leader</code> 준비 전 세 시점에 1번 관절 ±90° 및 유한값 검사. 한 바퀴 접기 없이 2π 어긋남 차단, 시작 자세 30초 타임아웃</li>
+      <li><span class="k">바닥 충돌 방지 (omx_floor_guard)</span>2–7번 링크 극점 730개로 바닥 +3 mm 하한을 계산해 2–4번 관절 해석적 IK로 상향 투영(약 0.2 ms, 기본 켜짐). 멈추지 않아 바닥을 누르며 옆으로 끌기도 연속 동작</li>
+      <li><span class="k">두 팔 충돌 방지 (omx_collision_guard)</span>OMX-F 메시를 0.27–1.06 mm 여유로 감싸는 캡슐 모델. 거부·세움·정지 시 <code>/collision_guard/events</code> JSON 발행</li>
+      <li><span class="k">정책 관문 (policy_gate.py) · 모터 감시 (dxl_monitor.py)</span>관문은 양팔 짝짓기 뒤 범위 초과 스텝 거부, 이동량 초과 제한(관절 0.01·그리퍼 0.02 rad/step), 관측 단절(0.2/0.3/3.0 s)·모터 경보·충돌 방지 세움/정지 시 시도 정지 및 Cyclo <code>STOP</code>·양팔 정지 확인. 모터 감시는 60 °C 이상·오류 경보(텔레옵은 사람 정지, 추론은 관문 정지)</li>
+    </ul>
+  </div>
+</section>
+
+<!-- 6 panel -->
+<section class="slide s-panel">
+  <p class="kicker">05 브라우저 통합 조작판 (./omx panel)</p>
+  <h2>구동부터 녹화·변환·학습·추론까지 화면 하나로 제어한다</h2>
+
+  <div class="row">
+    <div>
+      <div class="vid" data-src="media/02-panel-live.mp4" data-title="브라우저 조작판 (포트 7070) 구동·녹화·추론 시연"></div>
+      <p class="cap">호스트 서버(<code>ui/server.py</code>, 포트 7070)가 읽기 전용 ROS 중계(<code>ui_bridge.py</code>, 7071)·Cyclo 중계(<code>cyclo_agent.py</code>, 7072)·Cyclo 관리 API(7100)에 각각 연결</p>
+    </div>
+
+    <ul class="rl">
+      <li><span class="k">조종 탭 · 실시간 상태 감시</span><code>./omx start/stop/pose/cameras</code> 버튼 실행(CSRF <code>X-OMX-Panel</code> 헤더 보호). 카메라 MJPEG(최대 15 fps), 양팔 관절값·차이, 충돌 간격, 모터 최고 온도·전압·끊김 경보 표시</li>
+      <li><span class="k">녹화 칸 · 세션 관리</span><code>omx_dual</code> 녹화(Space 시작/저장, Esc 취소, 길이 자동 저장). 저장 전후 폴더 비교로 번호를 확정해 정확히 해당 에피소드만 버리고, 충돌 방지 사건 수를 세션 JSON에 누적</li>
+      <li><span class="k">학습 탭 · 원클릭 파이프라인</span>녹화 원본 → LeRobot v3.0 변환, 학습 컨테이너(<code>omx_learn</code>) 기반 ACT/SmolVLA 학습(진행률·손실 곡선), 오프라인 평가, Cyclo 내보내기 실행</li>
+      <li><span class="k">추론 칸 (12-07 보강, 4e22add)</span>준비 체크리스트, 불러온/최신 내보낸 모델 자동 선택, 서버 타이머 자동 정지(기본 60초), <code>/policy_gate/state</code> 시도별 통과·거부 수·거부 사유 실시간 표시</li>
+    </ul>
+  </div>
+</section>
+
+<!-- 7 hardware fixes -->
+<section class="slide s-hw">
+  <p class="kicker">06 현장 하드웨어 · 환경 이슈 대응</p>
+  <h2>실제 장비 적용 중 발견한 5가지 하드웨어·인프라 문제를 규명·대응했다</h2>
+
+  <table>
+    <thead>
+      <tr>
+        <th class="nw">문제</th>
+        <th>현장 원인 규명</th>
+        <th>해결 조치</th>
+        <th class="nw">확인 상태</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td class="nw"><strong>왼쪽 리더 그리퍼<br>복원력 상실</strong></td>
+        <td>USB 버스 저전압(3.9–4.0 V)으로 체인 끝 ID 4–6에 <code>Input Voltage Error (0x01)</code> 발생 (<code>dxl_monitor</code>는 <code>comm_error</code>로 기록, Dynamixel SDK 직접 읽기로 규명)</td>
+        <td><code>omx_dual_ai.launch.py</code>에 리더 <code>LEADER_MIN_VOLTAGE = 32</code> (3.2 V) 추가</td>
+        <td class="nw">URDF 반영 확인<br><span class="sub">EEPROM·회복 미확인</span></td>
+      </tr>
+      <tr>
+        <td class="nw"><strong>그리퍼 가동 폭<br>불일치</strong></td>
+        <td>리더와 팔로워의 그리퍼 범위가 달라 끝까지 닫아도 팔로워가 덜 닫히거나 기계적 끝을 계속 밀어 과열</td>
+        <td><code>leader_gripper_map</code> 선형 매핑 및 upstream 브로드캐스터 패치(<code>scales</code>) 적용</td>
+        <td class="nw"><code>bb6df7e</code> 반영<br>패치 검증 완료</td>
+      </tr>
+      <tr>
+        <td class="nw"><strong>Cyclo 포트 충돌</strong></td>
+        <td>Cyclo rosbridge가 7090을 점유해 초기 조작판 기본 포트(7090)가 Cyclo 실행 중 기동 불가</td>
+        <td>조작판 7070 · 화면 중계 7071 · Cyclo 중계 7072로 포트 분리</td>
+        <td class="nw">실기 확인 완료<br>(<code>5a0d0c1</code>)</td>
+      </tr>
+      <tr>
+        <td class="nw"><strong>Blackwell GPU<br>및 Compose</strong></td>
+        <td>RTX 50 계열에서 모델 이미지 빌드 시 <code>GPU_ARCH=blackwell</code> 누락 시 GPU 연산 실패</td>
+        <td><code>./omx setup</code>에서 compute capability ≥ 10 자동 감지 및 <code>GPU_ARCH</code> 전달</td>
+        <td class="nw">실제 GPU PC<br>빌드·학습 확인</td>
+      </tr>
+      <tr>
+        <td class="nw"><strong>동종 카메라 식별 ·<br>시작 자세 정지</strong></td>
+        <td>재연결 시 카메라 번호 변동, 상대 심볼릭 링크로 <code>usb_cam</code> 종료, upstream 시작 자세 실행기 대기</td>
+        <td>USB 포트 기반 구분 + <code>readlink -f</code>, 시작 자세 30초·<code>pose</code> 확인 60초 타임아웃</td>
+        <td class="nw">실기·가상<br>동작 확인</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <div class="note-line">
+    <strong class="acc">운영 교훈:</strong> 추론 컨테이너(<code>lerobot_server</code>)가 정지된 상태에서 Cyclo로 추론 <code>START</code>를 보내면 오케스트레이터가 <code>loading(phase 1)</code>에 고착되므로 worker 상태를 준비 목록에서 먼저 확인해야 한다.
+  </div>
+</section>
+
+<!-- 8 baseline 12-05 -->
+<section class="slide s-base">
+  <p class="kicker">07 실기 수건 개기 · 출발점 (2026-12-05)</p>
+  <h2>도식 학습 모델 act_towel300_t2는 실기에서 수건을 못 찾고 맴돌았다</h2>
+
+  <div class="row">
+    <div>
+      <table>
+        <thead>
+          <tr>
+            <th>항목</th>
+            <th>1차 (<code>run1</code>)</th>
+            <th>2차 (<code>act_towel300_t2</code>)</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>학습 데이터</td>
+            <td>도식 60개, 32,981프레임</td>
+            <td>도식 60개, 32,607프레임</td>
+          </tr>
+          <tr>
+            <td>설정 · 손실</td>
+            <td>320 × 240, ACT 30K</td>
+            <td>동일 설정, loss 0.038 (9.1 ms)</td>
+          </tr>
+          <tr>
+            <td>오프라인 오차</td>
+            <td>0.96° (기준선 1.46°), 0.020 rad</td>
+            <td>0.98° (기준선 1.47°), 0.022 rad</td>
+          </tr>
+          <tr>
+            <td>당기기 손끝 오차</td>
+            <td>평균 3.9 mm (흩어짐 10.1)</td>
+            <td>평균 4.7 mm (흩어짐 18.6)</td>
+          </tr>
+          <tr class="hl">
+            <td>실기 추론 (12-05)</td>
+            <td>미실행 (자기충돌 결함 수정 전)</td>
+            <td>공중 맴돎 (17초 1차 통과 1,643/거부 3 · 60초 2차 정상 종료·동일 맴돎, 관문 수치 미기록)</td>
+          </tr>
+        </tbody>
+      </table>
+      <p class="cap">※ <code>run1</code>은 생성기 <code>solve()</code>가 닫힌 손가락 기준으로만 자기 베이스 충돌을 검사해 반 접기 놓기 위치에서 간섭이 난 별도 결함으로, 그리퍼 열림 반영·<code>0.5 rad</code> 제한·놓기 Y ≥ <code>111 mm</code> 보정으로 2차 학습 전 해결함.</p>
+    </div>
+
+    <div>
+      <h3>실기 실패의 두 가지 원인</h3>
+      <ul class="rl">
+        <li><span class="k">원인 1 · 학습 영상 도메인 괴리</span>기구 모델 기반의 단순 도식 그림으로만 학습해 실제 카메라의 조명·카펫 매트 결·테리 수건 질감·팔 그림자를 한 번도 본 적이 없음</li>
+        <li><span class="k">원인 2 · 입력 영상 해상도 불일치</span>도식 학습은 <b>320 × 240</b>이었으나, Cyclo ACT 추론(<code>act.yaml</code>)은 <code>preprocessing: identity</code>로 카메라 원본 <b>640 × 480</b>을 그대로 입력</li>
+      </ul>
+      <div class="note-line">
+        <strong class="acc">전환 전략:</strong> 하이퍼파라미터를 바꾸지 않고, 12-05 체크포인트에서 실제 카메라(640 × 480) 시연으로 미세조정하기로 결정
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 9 calib & script -->
+<section class="slide s-calib">
+  <p class="kicker">08 위 카메라 보정과 스크립트 접기 시험 (2026-12-07)</p>
+  <h2>손목 커넥터로 3.0 mm 3D 보정을 맞췄으나, 납작한 천 파지가 병목이었다</h2>
+
+  <div class="row">
+    <div>
+      <h3>위 카메라 3D 보정 (<code>real_towel.py calib3d</code>)</h3>
+      <ul class="rl">
+        <li><span class="k">1·2차 방법 폐기 (잔차 6–7 mm, 최대 >50 mm)</span>위에서 보면 손끝이 그리퍼 몸통에 가려 배경 차분 최원점이 빗나가고 보정 중 천이 밀림</li>
+        <li><span class="k">손목 빨간 커넥터 28점 보정 채택</span>팔마다 8점을 두 자세(25 mm·70°, 110 mm·25°)에서 찍어 투영 행렬 P(3×4)와 커넥터 오프셋 동시 적합</li>
+        <li><span class="k">보정 정밀도 및 검출 크기</span>화소 잔차 평균 <b>3.9 px</b>(최대 8.8 px), 작업판 환산 <b>3.0 mm</b>(최대 6.8 mm). <code>x = 0</code> 선이 매트 검은 띠와 겹침. 300×300 수건은 고리·보풀 포함 약 <b>320 × 305 mm</b>로 검출</li>
+      </ul>
+    </div>
+
+    <div>
+      <h3>스크립트 접기 시도 &amp; 파지 실측값</h3>
+      <table>
+        <thead>
+          <tr>
+            <th>시도 방식</th>
+            <th class="nw">결과</th>
+            <th>원인 / 관찰</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>얇은 부직포, 가까운 변 잡기</td>
+            <td class="nw warn">약 10회 실패</td>
+            <td>카펫 매트에 눌리면 정지, 높이면 빈손 닫힘</td>
+          </tr>
+          <tr class="hl">
+            <td>테리 수건, 먼 변→가까운 변</td>
+            <td class="nw">2/2 반 접힘</td>
+            <td>손끝 7 mm · 기울기 22° 파지 정상</td>
+          </tr>
+          <tr>
+            <td>테리 수건, 두 팔 가운데 들기</td>
+            <td class="nw warn">2/2 실패</td>
+            <td>납작한 한 겹에서 매트 눌림(0.55–0.6 정지)·놓침</td>
+          </tr>
+          <tr>
+            <td>반 접힌 띠, 한 팔 가운데 들기</td>
+            <td class="nw warn">1회 실패</td>
+            <td>팔이 띠 끝을 가린 채 검출, 들어 올림 부족</td>
+          </tr>
+        </tbody>
+      </table>
+      <p class="cap">실측 특성: 그리퍼 <code>−0.10 rad</code> 닫힘 필요(빈손 <code>−0.094</code>, 수건 <code>−0.05</code> – <code>+0.03 rad</code>) · 바닥 방지 3 mm로 0–3 mm 동일 · FK 처짐 앞뒤 2–6 mm, 높이 3–5 mm → <strong>사람 리더 시연으로 전환</strong></p>
+    </div>
+  </div>
+</section>
+
+<!-- 10 human demos -->
+<section class="slide s-demo">
+  <p class="kicker">09 사람 리더 시연 수집과 데이터 분석</p>
+  <h2>시연 27개(26/27 성공)를 모으고, 리더 명령과 팔로워의 괴리를 찾았다</h2>
+
+  <div class="row">
+    <div>
+      <div class="vid" data-src="media/01-teleop-demo.mp4" data-title="사람 리더 시연 녹화 영상 (300×300 mm, 640×480)"></div>
+      <ul class="rl tight" style="margin-top:14px">
+        <li><span class="k">수집 규모 (./omx panel → Cyclo v3.0)</span><b>27에피소드</b>(18.3–28.7초), <b>9,277프레임</b>, 15 fps, 640×480 (<code>rgb.top</code>·<code>rgb.side</code>)</li>
+        <li><span class="k">초기 수건 범위 · 위 카메라 판정</span>중심 x −51–+31 mm, y 220–271 mm, 기울기 −16°–+11°. <b>27개 중 26개 성공</b>(폭·깊이 ≤0.62배, 채움 ≥0.75)</li>
+      </ul>
+    </div>
+
+    <div>
+      <h3><code>action</code>(리더 명령) vs <code>observation.state</code>(팔로워)</h3>
+      <p class="sub" style="font-size:16px;margin-bottom:12px">관절별 상관 0.96–0.997, 추종 지연 1–2프레임(평균 오차 0.3–3.1°)이나 물리 한계 구간에서 차이 발생</p>
+      <table>
+        <thead>
+          <tr>
+            <th>문제 구간</th>
+            <th>리더 명령 (<code>action</code>)</th>
+            <th>팔로워 실제값 (<code>state</code>)</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>쉬는 자세 2번 관절</strong></td>
+            <td>약 <b>−121°</b></td>
+            <td>약 <b>−107°</b>에서 정지<br>(모터 하한 ≈ −1.868 rad)</td>
+          </tr>
+          <tr>
+            <td><strong>수건을 쥔 그리퍼</strong></td>
+            <td>약 <b>−0.19 rad</b></td>
+            <td>천에 막혀 <b>−0.05 – +0.03 rad</b>에서 정지</td>
+          </tr>
+        </tbody>
+      </table>
+      <div class="note-line">
+        <strong>추론 시 결과:</strong> 정책이 리더 명령(<code>−0.19 rad</code>, <code>−121°</code>)을 그대로 출력해 정책 관문의 초기 하한(그리퍼 <code>−0.11</code>, 2번 관절 <code>−1.81 rad</code>)에서 대량 거부 발생
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 11 trials 1-9 -->
+<section class="slide s-trials">
+  <p class="kicker">10 1차 미세조정(ft) 및 실제 팔 추론 1–9차</p>
+  <h2>관문 하한을 풀자 움직였으나, 잡은 뒤 두 손을 너무 벌려 놓쳤다</h2>
+
+  <div class="row">
+    <svg viewBox="0 0 610 405" aria-label="1차-9차 추론 관문 통과 및 거부 비교">
+      <rect x="0" y="0" width="610" height="405" fill="#f8f9fb" stroke="#d9dce2"/>
+      <text x="18" y="28" font-size="13.5" font-weight="800" fill="#16181d">시도별 정책 관문 통과 vs 거부 처리 건수 (act_towel_half2_ft)</text>
+      <!-- Legend -->
+      <rect x="406" y="16" width="12" height="12" fill="#0a6c74"/>
+      <text x="422" y="27" font-size="12" fill="#16181d">통과</text>
+      <rect x="456" y="16" width="12" height="12" fill="#b45309"/>
+      <text x="472" y="27" font-size="12" fill="#16181d">거부</text>
+      <text x="506" y="27" font-size="12" fill="#5b6170">(막대 비례)</text>
+
+      <!-- Axis scale: max 6600 -> 240px width starting x=150 -->
+      <!-- 1 -->
+      <text x="16" y="62" font-size="13" font-weight="700" fill="#16181d">1차 (−0.11)</text>
+      <rect x="150" y="48" width="13" height="18" fill="#0a6c74"/>
+      <rect x="163" y="48" width="148" height="18" fill="#b45309"/>
+      <text x="320" y="62" font-size="12" fill="#5b6170">361 / 4,062 · 거의 미동작</text>
+      <!-- 2 -->
+      <text x="16" y="98" font-size="13" font-weight="700" fill="#16181d">2차 (−0.11)</text>
+      <rect x="150" y="84" width="11" height="18" fill="#0a6c74"/>
+      <rect x="161" y="84" width="215" height="18" fill="#b45309"/>
+      <text x="384" y="98" font-size="12" fill="#5b6170">312 / 5,917 · 수건 그대로</text>
+      <!-- 3 -->
+      <text x="16" y="134" font-size="13" font-weight="700" fill="#16181d">3차 (−0.11)</text>
+      <rect x="150" y="120" width="11" height="18" fill="#0a6c74"/>
+      <rect x="161" y="120" width="226" height="18" fill="#b45309"/>
+      <text x="395" y="134" font-size="12" fill="#5b6170">303 / 6,227 · 집기 직전 정지</text>
+      <!-- 4 -->
+      <text x="16" y="170" font-size="13" font-weight="700" fill="#0a6c74">4차 (−0.20)</text>
+      <rect x="150" y="156" width="213" height="18" fill="#0a6c74"/>
+      <rect x="363" y="156" width="6" height="18" fill="#b45309"/>
+      <text x="378" y="170" font-size="12" fill="#16181d">5,853 / 167 · 왼손 놓침</text>
+      <!-- 5 -->
+      <text x="16" y="206" font-size="13" font-weight="700" fill="#0a6c74">5차 (왼손 39.3°)</text>
+      <rect x="150" y="192" width="188" height="18" fill="#0a6c74"/>
+      <rect x="338" y="192" width="30" height="18" fill="#b45309"/>
+      <text x="376" y="206" font-size="12" fill="#5b6170">5,177 / 811 · 미정리 상태 끌림</text>
+      <!-- 6 -->
+      <text x="16" y="242" font-size="13" font-weight="700" fill="#0a6c74">6차 (−0.25)</text>
+      <rect x="150" y="228" width="213" height="18" fill="#0a6c74"/>
+      <rect x="363" y="228" width="5" height="18" fill="#b45309"/>
+      <text x="376" y="242" font-size="12" fill="#16181d">5,859 / 131 · 오른손 놓침</text>
+      <!-- 7 -->
+      <text x="16" y="278" font-size="13" font-weight="800" fill="#0a6c74">7차 (−0.25)</text>
+      <rect x="150" y="264" width="56" height="18" fill="#0a6c74"/>
+      <rect x="206" y="264" width="4" height="18" fill="#b45309"/>
+      <text x="220" y="278" font-size="12" font-weight="700" fill="#0a6c74">1,551 / 116 · 19 mm 정지 ("대충 성공")</text>
+      <!-- 8 -->
+      <text x="16" y="314" font-size="13" fill="#5b6170">8차</text>
+      <text x="150" y="314" font-size="12" fill="#5b6170">미실행 (7차 hold 정지 뒤 loaded 상태 유지)</text>
+      <!-- 9 -->
+      <text x="16" y="350" font-size="13" font-weight="800" fill="#b45309">9차 (가드 끔)</text>
+      <rect x="150" y="336" width="200" height="18" fill="#0a6c74"/>
+      <rect x="350" y="336" width="15" height="18" fill="#b45309"/>
+      <text x="374" y="350" font-size="12" font-weight="700" fill="#b45309">5,504 / 423 · 손 벌려 놓침 (45° 회전)</text>
+
+      <text x="18" y="388" font-size="12" fill="#5b6170">1–3차 거부는 대부분 왼팔 그리퍼 &lt; −0.11 rad, 9차 잔여 거부(423건) 중 330건은 쉬는 자세 왼팔 2번 관절 하한 이탈</text>
+    </svg>
+
+    <div>
+      <ul class="rl">
+        <li><span class="k">1차 미세조정 (act_towel_half2_ft)</span>12-05 체크포인트에서 20,000스텝(배치 8, loss 0.093). 오프라인 오차 8.41°(기준선 2.20°), 그리퍼 0.079 rad</li>
+        <li><span class="k">단계적 원인 제거</span>관문 그리퍼 하한 완화(<code>−0.11→−0.20→−0.25 rad</code>), 시작 자세 왼손 그리퍼 열기(<code>7.4°→39.3°</code>)로 초기 정지·미파지 해소</li>
+        <li><span class="k">7차 정지 vs 9차 놓침</span>7차는 두 번째 접기 근접(<b>19 mm</b>)으로 충돌 방지가 세웠고, 충돌 방지를 끈 9차에서는 두 손을 너무 벌려 수건을 놓침</li>
+        <li><span class="k">시연 데이터 재분석</span>27개 중 23개에서 두 손이 쥔 동안(0.3–2.3초) 손끝 간격이 <b>평균 19 mm, 최대 51 mm</b> 벌어짐 → 정책이 이를 증폭</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<!-- 12 fix_spread + 10th -->
+<section class="slide s-ft3">
+  <p class="kicker">11 시연 행동 보정 · 2차 미세조정(ft3) · 10차 추론</p>
+  <h2>첫 쥐기 구간의 1번 관절을 안쪽으로 보정해 10차 현장 성공을 달성했다</h2>
+
+  <div class="row">
+    <div>
+      <svg viewBox="0 0 560 225" aria-label="fix_spread.py 1번 관절 안쪽 보정 도식">
+        <rect x="0" y="0" width="560" height="225" fill="#f8f9fb" stroke="#d9dce2"/>
+        <text x="18" y="26" font-size="13.5" font-weight="800" fill="#0a6c74">fix_spread.py 보정 알고리즘 (첫 번째 두 손 쥐기 구간만 적용)</text>
+        <!-- Left & Right tips spreading -->
+        <circle cx="150" cy="118" r="7" fill="#0a6c74"/>
+        <circle cx="410" cy="118" r="7" fill="#0a6c74"/>
+        <line x1="157" y1="118" x2="403" y2="118" stroke="#0a6c74" stroke-width="1.5"/>
+        <text x="280" y="109" font-size="12.5" font-weight="700" text-anchor="middle" fill="#0a6c74">쥔 순간 간격 d₀</text>
+
+        <!-- Spread out dashed -->
+        <circle cx="96" cy="118" r="6" fill="#fff" stroke="#b45309" stroke-width="2"/>
+        <circle cx="464" cy="118" r="6" fill="#fff" stroke="#b45309" stroke-width="2"/>
+        <path d="M96 105 C115 86, 132 86, 148 105" fill="none" stroke="#b45309" stroke-width="2"/>
+        <polygon points="150,108 143,103 149,99" fill="#b45309"/>
+        <path d="M464 105 C445 86, 428 86, 412 105" fill="none" stroke="#b45309" stroke-width="2"/>
+        <polygon points="410,108 411,99 417,103" fill="#b45309"/>
+        <text x="280" y="64" font-size="12.5" font-weight="700" text-anchor="middle" fill="#b45309">d &gt; d₀ + 2 mm (SLACK) → 1번 관절만 안쪽 회전 (상한 0.17 rad/frame)</text>
+
+        <!-- Stats bar -->
+        <line x1="18" y1="142" x2="542" y2="142" stroke="#d9dce2"/>
+        <text x="18" y="165" font-size="12.5" fill="#16181d">• 구간 판별: 명령 순서(&gt;0.0 열림 후 &lt;−0.1 닫힘, 3프레임↑), 끝난 뒤 TAPER 10 감쇠</text>
+        <text x="18" y="187" font-size="12.5" fill="#16181d">• 보정 실적: 간격 보정 <tspan font-weight="700">1,459 / 9,277</tspan>(15.7%) · 관문 범위 자르기 <tspan font-weight="700">2,349 / 9,277</tspan>(25.3%)</text>
+        <text x="18" y="209" font-size="12" fill="#5b6170">※ 앞뒤 반경·높이·기울기 불변. 상한 0.17 rad 제한 시 큰 벌어짐은 d₀까지 완전히 줄지 않을 수 있음</text>
+      </svg>
+
+      <ul class="rl tight" style="margin-top:12px">
+        <li><span class="k">2차 미세조정 (act_towel_half2_ft3)</span><code>ft</code>에서 8,000스텝 추가 학습 (loss 0.079, 오프라인 8.06° vs 기준선 2.12°, 그리퍼 0.076 rad)</li>
+      </ul>
+
+      <div class="note-warn">
+        <strong>확인 경계 (10차 추론):</strong> 현장 관찰자 보고 기준 <b>"성공"</b>을 확인했으나, 실행 중 원격 연결이 끊겨 <b>정지 명령 전달 여부, 관문 통과/거부 통계, 위 카메라 판정(<code>judge</code>), 반복 성공률은 미확인</b> 상태다.
+      </div>
+    </div>
+
+    <div>
+      <div class="vid" data-src="media/03-ft3-trial10.mp4" data-title="10차 추론 (act_towel_half2_ft3) 실기 두 번 접기"></div>
+      <ul class="rl tight" style="margin-top:14px">
+        <li><span class="k">10차 실행 조건</span>수건 324 × 303 mm 중심 (<code>−23, 255</code>), 충돌 방지 끔, 관문 그리퍼 하한 <code>−0.25 rad</code> (4·6·9차 로컬 변경 유지)</li>
+        <li><span class="k">시작 자세 안전 이동 (real_towel.py goto)</span>두 이동 순서별 최소 간격을 계산해 더 넓은 순서(≥25 mm) 선택. 10차 시작 경로의 예측 최소 간격은 104 mm</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<!-- 13 verify & sim_package -->
+<section class="slide s-verify">
+  <p class="kicker">12 검증 현황 및 시뮬레이션 연계</p>
+  <h2>단위 시험 246/247을 통과했고, 시연 기반 시뮬레이션 패키지를 추출했다</h2>
+
+  <div class="row">
+    <div>
+      <h3>자동화 단위 시험 (<code>pytest</code>, 2026-12-10 실행)</h3>
+      <table>
+        <thead>
+          <tr>
+            <th>시험 묶음</th>
+            <th class="num">수집</th>
+            <th class="num">결과</th>
+            <th>주요 검증 대상</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>scripts/test</code></td>
+            <td class="num">104</td>
+            <td class="num"><strong>104 통과</strong></td>
+            <td>가드·관문·감시(16)·요약(18)·보관(7)·규칙</td>
+          </tr>
+          <tr>
+            <td><code>ui/test</code></td>
+            <td class="num">35</td>
+            <td class="num"><strong>35 통과</strong></td>
+            <td>조작판 API·녹화 버리기·자동 정지</td>
+          </tr>
+          <tr>
+            <td><code>learning/test</code></td>
+            <td class="num">28</td>
+            <td class="num"><strong>27 통과</strong> · 1 건너뜀</td>
+            <td>기구·<code>fix_spread</code>·판정 (OpenCV 1건 스킵)</td>
+          </tr>
+          <tr>
+            <td><code>omx_collision_guard</code></td>
+            <td class="num">57</td>
+            <td class="num"><strong>57 통과</strong></td>
+            <td>캡슐 거리·속도 외삽·느린 접근·사건</td>
+          </tr>
+          <tr>
+            <td><code>omx_floor_guard</code></td>
+            <td class="num">23</td>
+            <td class="num"><strong>23 통과</strong></td>
+            <td>극점 730개·3,000 자세 무작위 IK 회귀</td>
+          </tr>
+          <tr class="hl">
+            <td><strong>합계</strong></td>
+            <td class="num">247</td>
+            <td class="num">246 통과 · 1 건너뜀</td>
+            <td>가상 하드웨어(mock) 12-05 이후 재회귀 대기</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div>
+      <h3>시뮬레이션 패키지 (<code>sim_package.py</code>)</h3>
+      <ul class="rl tight">
+        <li><span class="k">병행 추출 · 보조 산출물</span>사람 시연 변환 직후 학습과 병행해 추출. 시연 데이터셋 원본·모델을 대체하지 않으며 폐루프 평가 시 함께 필요</li>
+        <li><span class="k">구성 파일</span><code>layout.json</code>(±135 mm, 한계·파지 소견), <code>omx_f.urdf</code>, <code>top.json</code>(<code>P</code> 직접 사용), <code>side.json</code>(3.4 px, 높이 미확인), <code>episodes.csv</code>, <code>tracking.json</code>(지연 1–2프레임·0.3–3.1°)</li>
+        <li><span class="k">미측정 항목</span>수건 두께·무게·마찰, 매트 마찰, 그리퍼 파지력, 카메라 왜곡 계수. 별도 CPU 환경 평가(실시간 약 1/100)는 원격 단절로 대기</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<!-- 14 next -->
+<section class="slide s-next">
+  <p class="kicker">13 남은 과제와 다음 단계</p>
+  <h2>반복 성공률 정량 측정에서 완료 인식 복귀, 정규 6단계까지</h2>
+
+  <div class="row">
+    <div>
+      <h3>우선 과제 · 반씩 두 번 접기 (<code>TODOs.md</code>)</h3>
+      <ol class="steps">
+        <li><span>실기 반복 성공률 측정<span class="r"><code>ft3</code>·시작 자세·수건 배치 고정 실행, 위 카메라 <code>judge</code> 및 관문 통계 기록</span></span></li>
+        <li><span>시뮬레이션 폐루프 성공률 측정<span class="r"><code>sim_package</code>로 시연 행동을 먼저 재생해 물리 파라미터를 맞춘 뒤 정책 평가</span></span></li>
+        <li><span>행동 노이즈 리덕션<span class="r">그리퍼 여닫기는 유지하고 관절 명령 고주파를 완화해 가속도 크기·성공률 비교</span></span></li>
+        <li><span>작업 완료 인식 및 자동 복귀<span class="r">위 카메라가 두 번 접기 성공 판정 시 추론 정지 후 <code>goto</code>로 시작 자세 복귀</span></span></li>
+        <li><span>고품질 추가 시연 및 미세조정<span class="r">쥔 뒤 벌리지 않고 1–2초 유지, 그리퍼를 크게 연 접근 시연 보강</span></span></li>
+      </ol>
+    </div>
+
+    <div>
+      <h3>시스템 정비 및 정규 계획</h3>
+      <ul class="rl">
+        <li><span class="k">관문 · 충돌 방지 정합성</span>쉬는 자세 2번 관절(−107°) 거부를 관문 하한 조정과 시연 자세 제한 중 택일, 두 번째 접기(20 mm 이내) 충돌 방지 간격 조정</li>
+        <li><span class="k">인프라 · 안전 확인</span>팔 연결 PC 반복 원격 단절 원인 파악, worker 정지 중 <code>START</code> 차단, <code>LEADER_MIN_VOLTAGE=32</code> 실제 EEPROM 기록·복원력 확인</li>
+        <li><span class="k">정규 1–5단계 정식 이행 (PLAN.md)</span>충돌 방지 기본 꺼짐 이후 가상 하드웨어 재회귀, 모터 주기 시험, 300 × 215 mm 수건 시연(T1 50회·T2 100회 시작), 선발 평가 20회(≥14/20)·최종 연속 30회(≥21/30, 70%)</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<div id="nav"><button id="prev" aria-label="이전">◀</button><span class="cnt" id="cnt"></span><button id="next" aria-label="다음">▶</button><button id="all" aria-label="전체 보기">☰</button><button id="fs" aria-label="전체 화면">⛶</button></div>
+
+<script>
+(function(){
+  var framed=(function(){try{return window.self!==window.top}catch(e){return true}})();
+  var q=new URLSearchParams(location.search);
+  var mode=q.get('view')||(framed?'all':'deck');
+  var root=document.documentElement;
+  root.classList.add(mode==='all'?'mode-all':'mode-deck');
+  var deck=document.getElementById('deck');
+  var slides=[].slice.call(deck.querySelectorAll(':scope > .slide'));
+  var frames=slides.map(function(s){var f=document.createElement('div');f.className='frame';deck.insertBefore(f,s);f.appendChild(s);return f;});
+  var n=frames.length,cur=0;
+
+  [].slice.call(document.querySelectorAll('.vid')).forEach(function(box){
+    var src=box.getAttribute('data-src');
+    var ph=document.createElement('div');ph.className='ph';
+    ph.innerHTML='<svg viewBox="0 0 54 54" fill="none"><rect x="6" y="12" width="42" height="30" rx="4" stroke="#8a909b" stroke-width="2"/><line x1="6" y1="20" x2="48" y2="20" stroke="#8a909b" stroke-width="1.5"/><circle cx="27" cy="31" r="6" stroke="#8a909b" stroke-width="1.8"/><circle cx="13" cy="16" r="1.5" fill="#8a909b"/></svg><b></b><span class="slot"></span>';
+    ph.querySelector('b').textContent=box.getAttribute('data-title')||'';
+    ph.querySelector('.slot').textContent='영상 삽입 자리 · '+(src||'');
+    box.title=src;
+    box.appendChild(ph);
+    if(/\.(webp|gif|png|jpe?g)$/i.test(src)){
+      var im=new Image();im.alt=box.getAttribute('data-title')||'';
+      im.addEventListener('load',function(){box.classList.add('ready');},{once:true});
+      box.appendChild(im);im.src=src;return;
+    }
+    var v=document.createElement('video');
+    v.controls=true;v.preload='metadata';v.playsInline=true;
+    v.addEventListener('loadedmetadata',function(){box.classList.add('ready');},{once:true});
+    box.appendChild(v);
+    v.src=src;
+  });
+
+  function fitAll(){
+    frames.forEach(function(f){
+      var s=f.clientWidth/1280;
+      f.style.height=(720*s)+'px';
+      f.firstChild.style.transform='scale('+s+')';
+    });
+  }
+  function fitDeck(){
+    var W=window.innerWidth,H=window.innerHeight,s=Math.min(W/1280,H/720);
+    var x=(W-1280*s)/2,y=(H-720*s)/2;
+    frames.forEach(function(f){f.style.transform='translate('+x+'px,'+y+'px) scale('+s+')';});
+  }
+  function show(i){
+    cur=Math.max(0,Math.min(n-1,i));
+    frames.forEach(function(f,k){
+      var on=k===cur;f.classList.toggle('on',on);
+      if(!on)[].slice.call(f.querySelectorAll('video')).forEach(function(v){v.pause();});
+    });
+    document.getElementById('cnt').textContent=(cur+1)+' / '+n;
+    try{history.replaceState(null,'','#'+(cur+1));}catch(e){}
+  }
+  if(mode==='all'){
+    fitAll();
+    if(window.ResizeObserver){new ResizeObserver(fitAll).observe(document.body);}else{window.addEventListener('resize',fitAll);}
+    var h=parseInt(location.hash.slice(1),10);
+    if(h>1&&frames[h-1])frames[h-1].scrollIntoView();
+    if(!framed)frames.forEach(function(f,k){f.style.cursor='pointer';f.addEventListener('click',function(e){if(e.target.closest('.vid,a'))return;location.href=location.pathname+'#'+(k+1);});});
+    return;
+  }
+  fitDeck();window.addEventListener('resize',fitDeck);
+  show((parseInt(location.hash.slice(1),10)||1)-1);
+  var nav=document.getElementById('nav'),t;
+  function poke(){nav.classList.add('show');clearTimeout(t);t=setTimeout(function(){nav.classList.remove('show');},1800);}
+  document.addEventListener('mousemove',poke);
+  document.getElementById('prev').onclick=function(){show(cur-1);};
+  document.getElementById('next').onclick=function(){show(cur+1);};
+  document.getElementById('all').onclick=function(){location.href=location.pathname+'?view=all#'+(cur+1);};
+  document.getElementById('fs').onclick=function(){if(document.fullscreenElement)document.exitFullscreen();else document.documentElement.requestFullscreen&&document.documentElement.requestFullscreen();};
+  document.addEventListener('keydown',function(e){
+    if(e.target&&e.target.tagName==='VIDEO'&&(e.key===' '||e.key==='ArrowLeft'||e.key==='ArrowRight'))return;
+    if(e.target&&e.target.closest&&e.target.closest('a')&&(e.key==='Enter'||e.key===' '))return;
+    var k=e.key;
+    if(k==='ArrowRight'||k==='PageDown'||k===' '||k==='Enter'){show(cur+1);e.preventDefault();}
+    else if(k==='ArrowLeft'||k==='PageUp'||k==='Backspace'){show(cur-1);e.preventDefault();}
+    else if(k==='Home'){show(0);}
+    else if(k==='End'){show(n-1);}
+    else if(k==='f'||k==='F'){document.getElementById('fs').click();}
+  });
+})();
+</script>
+</body>
+</html>
