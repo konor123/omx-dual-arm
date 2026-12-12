@@ -2,13 +2,19 @@
 
 ROBOTIS OMX 두 세트(리더 2대, 팔로워 2대)를 단일 ROS 2 도메인에서 양팔 로봇(`omx_dual`)으로 통합 구동하고, 안전·보호 계층(두 팔 충돌 방지·바닥 충돌 방지·모터 감시·정책 명령 관문)과 브라우저 조작판(`./omx panel`), Cyclo Intelligence 기반 모방학습(ACT · SmolVLA)까지 명령 하나로 운용하는 저장소다.
 
+## 실기 시연
+
+12월 12일, `act_towel_half2_ft4_cyclo` 모델을 사용한 두 팔이 300 × 300 mm 수건을 반씩 두 번 접었다. 영상은 실기 성공 1회의 15초 장면이다. [Hugging Face 모델](https://huggingface.co/konor234/TowelFolding)
+
+![두 OMX 팔이 수건을 반으로 접고, 다시 잡아 한 번 더 접는 모습](report/presentation/media/04-ft4-real-fold.webp)
+
 ## 주요 문서 및 보고서
 
 | 구분 | 문서 | 내용 |
 |---|---|---|
 | 보고서 | [프로젝트 종합 개발 보고서](report/DEV-REPORT.md) | 2026-11-30 – 2026-12-08 개발 경과, 기하 설계, 시스템·안전 구조, 검증 현황, 문제 해결, 남은 과제 ([report/README.md](report/README.md)) |
 | 실험 기록 | [실제 카메라 수건 개기 실험 보고서](report/towel-half-twice-real-report.md) | 2026-12-05 도식 ACT(`act_towel300_t2`) 한계 분석, 위 카메라 3D 보정, 사람 시연 27개, `fix_spread.py` 보정, `act_towel_half2_ft3` 10차 실기 추론 ([원 기록](docs/towel-half-twice-real-2026-12-07.md)) |
-| 발표자료 | [프레젠테이션 슬라이드 (HTML)](report/presentation/index.html) · [발표 대본](report/presentation/SCRIPT.md) | 프로젝트 배경, 270 mm 배치 기하, 시스템·안전 구조, 조작판 캡처, 현장 문제 해결, 실기 수건 개기 결과 요약 |
+| 발표자료 | [프레젠테이션 슬라이드 (HTML)](report/presentation/index.html) · [발표 대본](report/presentation/SCRIPT.md) | 16장. 양팔 구성·조작판, 네 차례 미세조정 비교, `ft4` 실기 영상과 시작 자세 복귀 |
 | 계획·명세 | [PLAN.md](PLAN.md) · [TODOs.md](TODOs.md) · [specs/](specs/README.md) | 300 × 215 mm 기본 목표 및 7단계 상태 정규화 계획, 현장 확정 값·남은 일, 요구사항·시험 명세(`SPEC-000`–`400`) |
 | 모듈 안내 | [learning/README.md](learning/README.md) · [ui/README.md](ui/README.md) · [single-arm-il/README.md](single-arm-il/README.md) | 양팔 학습·오프라인 평가·내보내기 도구, 브라우저 조작판 구조, 한 팔 사전 체험 기록 |
 
@@ -17,9 +23,10 @@ ROBOTIS OMX 두 세트(리더 2대, 팔로워 2대)를 단일 ROS 2 도메인에
 | 영역 | 현황 |
 |---|---|
 | **양팔 통합 구동·안전** | `./omx` CLI, 양팔 ROS 2 launch, 관절 이름 중계(`dual_relay.py`), 1번 관절 ±90° 연결 가드(`connect_guard.py`), 바닥 3 mm IK 투영(`omx_floor_guard`, 기본 켜짐), 두 팔 캡슐 충돌 방지(`omx_collision_guard`, 기본 꺼짐·`--guard`), 모터 감시(`dxl_monitor.py`), 정책 명령 관문(`policy_gate.py`), 브라우저 조작판(`./omx panel`) 구현 |
-| **실기 수건 개기 (300 × 300 mm)** | 위 카메라 3D 보정(28점, 평균 잔차 3.9 px / 3.0 mm), 사람 리더 시연 27개(9,277프레임, 15 fps, 위 카메라 판정 26/27 성공), 손끝 간격 보정(`fix_spread.py`) 기반 미세조정 모델 `act_towel_half2_ft3`가 10차 실기 추론에서 현장 육안 관찰 기준 반씩 두 번 접기 성공(원격 연결 끊김으로 정지 명령 전달 여부·관문 통계·위 카메라 자동 판정 미수신, 동일 조건 반복 성공률은 미측정) |
-| **자동화 단위 시험** | 5개 묶음 `pytest` 247건 중 246건 통과, 1건 건너뜀(OpenCV 미설치 환경) — `scripts/test` 104, `ui/test` 35, `learning/test` 28(1 건너뜀), `omx_collision_guard/test` 57, `omx_floor_guard/test` 23 |
-| **남은 주요 과제** | 10차 조건 반복 성공률 측정, `sim_package.py` 기반 시뮬레이션 폐루프 평가, 시연 행동 노이즈 리덕션, 완료 인식 자동 복귀, `PLAN.md` 1–5단계 정식 실기 검증 ([TODOs.md](TODOs.md)) |
+| **실기 수건 개기 (300 × 300 mm)** | 사람 리더 시연 27개(9,277프레임, 위 카메라 판정 26/27 성공) 수집. `ft3`로 10차 추론에서 두 번 접기에 성공했고, `ft4`는 선별한 시연 19개의 접근·파지 보정과 팔 관절 명령 평활화를 적용해 재학습한 뒤 실기 성공을 확인 |
+| **시작 자세 복귀** | `./omx return-start`로 두 팔이 `start`에 도착하는 것을 실기 확인. 조작판은 설정을 켜면 접기 완료 인식 또는 추론 제한 시간 만료 시 추론을 정지하고 관문 대기를 확인한 뒤 복귀 |
+| **자동화 단위 시험** | 저장소 전체 `pytest -q` 278건 중 277건 통과, 1건 건너뜀 (2026-12-12) |
+| **남은 주요 과제** | 동일 조건 반복 성공률 측정, 완료 인식·타임아웃에서 자동 복귀까지 이어지는 실기 검증, `sim_package.py` 기반 시뮬레이션 폐루프 평가 ([TODOs.md](TODOs.md)) |
 
 ## 양팔 구동 및 학습 흐름
 
@@ -278,9 +285,12 @@ cd omx-dual-arm
 
 1. **녹화**: `./omx start`로 두 세트를 켜고 웹 화면에서 `omx_dual`을 고른다. 행동은 리더 목표(충돌 방지를 켰으면 충돌 방지에 들어가기 전의 값), 상태는 팔로워의 실제 값이다. 충돌 방지를 켰으면 충돌 방지 사건(`/collision_guard/events`)도, 그리고 중계 전의 원본 토픽도 에피소드에 함께 기록된다.
 2. **추론**: `configs/dual_arm.example.yaml`을 `configs/dual_arm.yaml`로 복사해 값을 확인하고 `./omx start --no-leader --guard`로 켠다(`./omx pose`를 쓰려면 `--guard`가 있어야 한다). 정책 명령 관문(`scripts/policy_gate.py`)이 Cyclo 컨테이너에서 켜진다. 모델의 목표는 관문(두 팔 짝짓기, 관절 범위, 스텝당 이동량)을 거쳐 팔로워로 가고, 충돌 방지를 켰으면 충돌 방지도 거친다. 충돌 방지가 팔을 세우거나 두 팔을 멈추면, 모터 경보·상태 끊김이나 관절 상태·영상이 끊기면 관문이 두 팔을 멈추고 추론에 STOP을 보낸다. 다시 하려면 웹 화면에서 추론을 다시 시작한다. 정지가 확인되지 않으면 관문은 `./omx stop` 때까지 목표를 막는다.
-3. 추론을 시작하기 전에 `./omx pose start`로 두 팔을 시작 자세로 옮긴다. Cyclo의 시작 자세 맞추기(`initial_pose_sync`)는 쓰지 않는다.
+3. 추론을 시작하기 전에 `./omx return-start --pose start`로 두 팔을 시작 자세로 옮긴다. Cyclo의 시작 자세 맞추기(`initial_pose_sync`)는 쓰지 않는다.
+4. 조작판에서 **완료 인식 · 타임아웃 시 start 복귀**를 켠다. 위 카메라가 두 번 접기를 확인하거나 자동 정지 시간이 지나면 추론을 정지하고 복귀한다. 제한 시간을 설정하면 위 카메라 보정 없이도 타임아웃 복귀를 쓸 수 있다.
 
 `configs/dual_arm.yaml`의 값은 모두 출발값이다. 가상 하드웨어 추론과 실제 팔의 첫 실행에서 정한다(SPEC-300 3절). 처음 실제 팔에서 모델을 돌릴 때는 스텝당 이동량을 줄인 채 시작한다.
+
+`approach.left_open_scale`을 설정하면 `start` 자세에서 접근할 때 첫 닫힘 명령이 들어오기 전까지 왼쪽 그리퍼의 열림 명령을 확대한다. 보강값은 시작 개도와 관절 상한 안으로 제한된다.
 
 ## 에피소드 자세
 
@@ -321,6 +331,7 @@ poses:
 | `./omx monitor` | 모터 상태 기록을 지켜본다. 주기마다 한 줄을 보이고 경보와 기록 끊김을 크게 알린다 |
 | `./omx joints [세트...]` | 팔이 꺼진 상태에서 네 팔의 관절 값, 1번 관절 판정, 공급 전압을 읽기만 해서 보여 준다. `--once`는 한 번만 읽는다 |
 | `./omx pose <이름>` | 두 팔로워를 `configs/poses.yaml`의 자세로 한 팔씩 옮긴다. `--no-leader --guard`로 켠 뒤 쓴다 |
+| `./omx return-start --pose start` | 두 팔로워를 간격이 넓은 순서로 시작 자세에 돌려보낸다. `--no-leader`로 켠 뒤 쓴다. `--dry-run`은 이동 계획만 확인한다 |
 | `./omx cameras` | 팔 없이 Zenoh와 카메라만 켠다. 카메라 위치를 맞출 때 쓰고, 그 뒤 `./omx start`는 카메라를 다시 켠다 |
 | `./omx panel` | 브라우저 조작판(`http://localhost:7070`)을 연다. 녹화·변환·학습·추론까지 한다 ([ui/README.md](ui/README.md)) |
 
