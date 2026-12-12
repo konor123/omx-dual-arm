@@ -66,6 +66,7 @@ body{font-family:Pretendard,"Noto Sans CJK KR","NanumSquare","NanumGothic",sans-
 .vid img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000;display:none}
 .vid.ready img{display:block}
 .vid.ready .ph{display:none}
+.vid.r43{aspect-ratio:4/3}
 
 /* ---------- modes ---------- */
 html.mode-deck,html.mode-deck body{height:100%;overflow:hidden;background:#0e0f12}
@@ -117,13 +118,35 @@ html.mode-all #nav{display:none}
 .s-panel .feats .f-k{font-size:15px;font-weight:800;color:var(--acc);margin-bottom:3px}
 .s-panel .feats .f-d{font-size:14.5px;color:var(--ink);line-height:1.38}
 .s-panel .arch-cap{font-size:13.5px;color:var(--sub);margin-top:8px}
+.s-hw h2{margin-bottom:14px;font-size:31px}
+.s-hw table{font-size:15.5px}
+.s-hw td{padding:7px 12px 7px 0;line-height:1.36}
+.s-hw .note-line{margin-top:10px;padding-top:8px;font-size:15px}
 .s-base .row{grid-template-columns:580px 1fr}
 .s-calib .row{grid-template-columns:500px 1fr}
 .s-demo .row{grid-template-columns:520px 1fr}
 .s-trials .row{grid-template-columns:610px 1fr}
 .s-ft3 .row{grid-template-columns:560px 1fr}
+.s-ft4-prog h2{margin-bottom:14px;font-size:30px}
+.s-ft4-prog .ft-flow{margin-bottom:14px}
+.s-ft4-prog table{font-size:15px}
+.s-ft4-prog th{font-size:13.5px;padding:0 10px 6px 0}
+.s-ft4-prog td{padding:7.5px 10px 7.5px 0;line-height:1.35}
+.s-ft4-prog tr.muted td{color:var(--sub)}
+.s-ft4-prog .note-line{margin-top:12px;padding-top:8px;font-size:15px;line-height:1.4}
+.s-dec12 h2{margin-bottom:16px;font-size:31px}
+.s-dec12 .row{grid-template-columns:1.06fr 0.94fr;gap:30px}
+.s-dec12 h3{margin:0 0 8px;font-size:18.5px}
+.s-dec12 ul.rl.tight>li{padding:6.5px 0;font-size:15.5px;line-height:1.38}
+.s-dec12 .cap-list{margin-top:10px}
+.s-dec12 .cap-list>li{padding:6px 0;font-size:14.5px;line-height:1.36}
+.s-dec12 table{font-size:15.5px}
+.s-dec12 td{padding:7.5px 10px 7.5px 0;line-height:1.36}
+.s-dec12 .note-warn{margin-top:12px;padding:9px 13px;font-size:15px}
 .s-verify .row{grid-template-columns:570px 1fr}
+.s-next h2{margin-bottom:18px;font-size:31px}
 .s-next .row{grid-template-columns:560px 1fr}
+.s-next ol.steps>li{padding:7.5px 0;font-size:17px}
 </style>
 </head>
 <body>
@@ -195,25 +218,25 @@ html.mode-all #nav{display:none}
     <text x="1078" y="102" font-size="11.5" text-anchor="middle" fill="#e3f1f2">2 × 6 DoF</text>
 
     <rect x="538" y="148" width="578" height="52" rx="4" fill="#fff" stroke="#d9dce2" stroke-width="1"/>
-    <text x="556" y="169" font-size="14" font-weight="700" fill="#0a6c74">실기 진전 (2026-12-07)</text>
-    <text x="556" y="189" font-size="13.5" fill="#16181d">위 카메라 3D 보정 3.0 mm → 사람 시연 27개(26/27 성공) → fix_spread 보정(ft3) → 10차 현장 성공</text>
+    <text x="556" y="169" font-size="14" font-weight="700" fill="#0a6c74">실기 · 후속 진전 (2026-12-07 – 12-12)</text>
+    <text x="556" y="189" font-size="12.8" fill="#16181d">시연 27개 → ft·ft2·ft3·ft4 4차 미세조정 → 12-12 ft4 실기 성공(모델 HF 공개) · 안전 복귀</text>
   </svg>
 
   <div class="kpis">
     <div>
       <div class="lbl">시스템 · 안전 통합</div>
       <div class="val">./omx + 브라우저 조작판</div>
-      <div class="desc">바닥 3 mm IK · 캡슐 충돌 방지 · 모터 감시 · 관문</div>
+      <div class="desc">바닥 3 mm IK · 캡슐 충돌 방지 · 모터 감시 · 관문 · 안전 복귀</div>
     </div>
     <div>
-      <div class="lbl">자동화 단위 시험</div>
-      <div class="val">246 / 247 통과 (1 건너뜀)</div>
-      <div class="desc">5개 묶음 pytest 검증 (OpenCV 부재 1건 제외)</div>
+      <div class="lbl">자동화 단위 시험 (12-12)</div>
+      <div class="val">275 / 276 통과 (1 건너뜀)</div>
+      <div class="desc">5개 묶음 pytest 검증 (OpenCV 부재 1건 제외 · 컨테이너 21/21 통과)</div>
     </div>
     <div>
       <div class="lbl">실기 수건 개기 (300 × 300 mm)</div>
-      <div class="val">10차 현장 육안 관찰 성공</div>
-      <div class="desc">단, 원격 단절로 정지 전달·관문 통계·자동 판정 미수신, 반복 성공률은 미측정</div>
+      <div class="val">ft4 실기 성공 · start 복귀 실증</div>
+      <div class="desc">12-12 ft4 실기 두 번 접기 성공 · 모델 HF 공개 · return-start 104.3 mm 실기 도착</div>
     </div>
   </div>
 </section>
@@ -519,8 +542,8 @@ html.mode-all #nav{display:none}
       <div class="f-d">녹화 원본 → LeRobot v3.0 변환, <code>omx_learn</code> ACT/SmolVLA 학습(진행률·손실), 오프라인 평가·내보내기</div>
     </div>
     <div>
-      <div class="f-k">추론 칸 (<code>4e22add</code>)</div>
-      <div class="f-d">준비 목록, 불러온/최신 모델 자동 선택, 서버 자동 정지(기본 60초), 관문 통과·거부 수 표시 구현(재기동 후 실기 확인 예정)</div>
+      <div class="f-k">추론 · 자동 복귀 (12-12 보강)</div>
+      <div class="f-d">준비 목록, 자동 정지(기본 60초), 관문 통과·거부 수, 완료 인식·타임아웃 시 <code>start</code> 복귀, 수동 <code>start 복귀</code>, <code>worker</code> 실패(NVML) 안내</div>
     </div>
   </div>
   <p class="arch-cap">호스트 서버(<code>ui/server.py</code>, 포트 7070)가 읽기 전용 ROS 중계(<code>ui_bridge.py</code>, 7071)·Cyclo 중계(<code>cyclo_agent.py</code>, 7072)·Cyclo 관리 API(7100)에 각각 연결</p>
@@ -528,8 +551,8 @@ html.mode-all #nav{display:none}
 
 <!-- 7 hardware fixes -->
 <section class="slide s-hw">
-  <p class="kicker">06 현장 하드웨어 · 환경 이슈 대응</p>
-  <h2>실제 장비 적용 중 발견한 5가지 하드웨어·인프라 문제를 규명·대응했다</h2>
+  <p class="kicker">06 현장 하드웨어 · 인프라 이슈 대응</p>
+  <h2>실제 장비 적용 중 발견한 6가지 하드웨어·인프라 문제를 규명·대응했다</h2>
 
   <table>
     <thead>
@@ -571,11 +594,17 @@ html.mode-all #nav{display:none}
         <td>USB 포트 기반 구분 + <code>readlink -f</code>, 시작 자세 30초·<code>pose</code> 확인 60초 타임아웃</td>
         <td class="nw">실기·가상<br>동작 확인</td>
       </tr>
+      <tr>
+        <td class="nw"><strong>커널 갱신 후<br>NVIDIA 모듈 누락</strong></td>
+        <td><code>unattended-upgrade</code>로 커널 <code>7.0.0-44</code>가 부팅됐으나 NVIDIA 모듈이 <code>7.0.0-42</code>에만 남아 <code>lerobot_server</code> NVML 기동 실패(<code>ExitCode 128</code>)</td>
+        <td><code>7.0.0-44</code>용 <code>nvidia-580-open</code> 모듈 설치 및 <code>depmod</code>·<code>modprobe</code> 무재부팅 복구, 조작판 <code>worker ok=false</code> 오류 안내 보강</td>
+        <td class="nw">실기 GPU·worker<br>복구 확인 (12-12)</td>
+      </tr>
     </tbody>
   </table>
 
   <div class="note-line">
-    <strong class="acc">운영 교훈:</strong> 추론 컨테이너(<code>lerobot_server</code>)가 정지된 상태에서 Cyclo로 추론 <code>START</code>를 보내면 오케스트레이터가 <code>loading(phase 1)</code>에 고착되므로 worker 상태를 준비 목록에서 먼저 확인해야 한다.
+    <strong class="acc">운영 교훈:</strong> <code>lerobot_server</code>가 꺼진 채 <code>START</code>를 보내면 <code>phase 1</code>에 고착되므로 worker 상태를 확인해야 하며, <code>ui/server.py</code>는 이제 supervisor의 HTTP 200 내 <code>ok=false</code>(NVML 오류 포함)를 감지해 조작판에 지속 표시한다.
   </div>
 </section>
 
@@ -813,7 +842,7 @@ html.mode-all #nav{display:none}
 
 <!-- 12 fix_spread + 10th -->
 <section class="slide s-ft3">
-  <p class="kicker">11 시연 행동 보정 · 2차 미세조정(ft3) · 10차 추론</p>
+  <p class="kicker">11 시연 행동 보정 · 3차 미세조정(ft3) · 10차 추론</p>
   <h2>첫 쥐기 구간의 1번 관절을 안쪽으로 보정해 10차 현장 성공을 달성했다</h2>
 
   <div class="row">
@@ -844,7 +873,7 @@ html.mode-all #nav{display:none}
       </svg>
 
       <ul class="rl tight" style="margin-top:12px">
-        <li><span class="k">2차 미세조정 (act_towel_half2_ft3)</span><code>ft</code>에서 8,000스텝 추가 학습 (loss 0.079, 오프라인 8.06° vs 기준선 2.12°, 그리퍼 0.076 rad)</li>
+        <li><span class="k">3차 미세조정 (act_towel_half2_ft3)</span><code>ft</code>에서 8,000스텝 추가 학습 (loss 0.079, 오프라인 8.06° vs 기준선 2.12°, 그리퍼 0.076 rad)</li>
       </ul>
 
       <div class="note-warn">
@@ -862,14 +891,138 @@ html.mode-all #nav{display:none}
   </div>
 </section>
 
-<!-- 13 verify & sim_package -->
-<section class="slide s-verify">
-  <p class="kicker">12 검증 현황 및 시뮬레이션 연계</p>
-  <h2>단위 시험 246/247을 통과했고, 시연 기반 시뮬레이션 패키지를 추출했다</h2>
+<!-- 13 ft progression -->
+<section class="slide s-ft4-prog">
+  <p class="kicker">12 4차례 파인튜닝 진화 (ft → ft2 · ft3 · ft4)</p>
+  <h2>네 차례의 파인튜닝에서 ft를 공통 출발점으로 세 가지 보정을 비교했다</h2>
+
+  <svg class="ft-flow" viewBox="0 0 1136 144" aria-label="12-05 도식 ACT에서 ft를 거쳐 ft2·ft3·ft4로 분기한 4차례 파인튜닝 흐름">
+    <rect x="0" y="0" width="1136" height="144" fill="#f8f9fb" stroke="#d9dce2"/>
+    <!-- Base 12-05 -->
+    <rect x="18" y="42" width="186" height="60" rx="4" fill="#fff" stroke="#8a909b" stroke-width="1.5"/>
+    <text x="111" y="66" font-size="13.5" font-weight="800" text-anchor="middle" fill="#16181d">12-05 도식 ACT</text>
+    <text x="111" y="87" font-size="12" text-anchor="middle" fill="#5b6170">act_towel300_t2 (60 ep)</text>
+
+    <line x1="204" y1="72" x2="262" y2="72" stroke="#16181d" stroke-width="1.6"/>
+    <polygon points="268,72 259,67 259,77" fill="#16181d"/>
+    <text x="235" y="62" font-size="11" text-anchor="middle" fill="#5b6170">20k · 원본 25</text>
+
+    <!-- 1st ft hub -->
+    <rect x="268" y="34" width="222" height="76" rx="4" fill="#fff" stroke="#16181d" stroke-width="2"/>
+    <text x="379" y="59" font-size="14" font-weight="800" text-anchor="middle" fill="#16181d">1차 ft (공통 출발점)</text>
+    <text x="379" y="79" font-size="12" text-anchor="middle" fill="#5b6170">loss 0.093 · 팔 MAE 8.41°</text>
+    <text x="379" y="97" font-size="11.5" text-anchor="middle" fill="#b45309">7차 근접 정지 · 9차 손 벌림 놓침</text>
+
+    <!-- Branching spine from ft -->
+    <line x1="490" y1="72" x2="530" y2="72" stroke="#16181d" stroke-width="1.6"/>
+    <line x1="530" y1="26" x2="530" y2="118" stroke="#16181d" stroke-width="1.6"/>
+
+    <!-- Branch 1: ft2 (muted) -->
+    <line x1="530" y1="26" x2="562" y2="26" stroke="#8a909b" stroke-width="1.5" stroke-dasharray="4 3"/>
+    <polygon points="568,26 559,21 559,31" fill="#8a909b"/>
+    <rect x="568" y="8" width="550" height="36" rx="4" fill="#f1f3f6" stroke="#b7bdc8" stroke-width="1.3"/>
+    <text x="582" y="30" font-size="13" font-weight="700" fill="#5b6170">2차 ft2 (중단)</text>
+    <text x="692" y="30" font-size="12.2" fill="#5b6170">clip_actions.py · 관문 −0.25 완화 후 필요성 감소 → 5,102/8,000 중단 (5K loss 0.082)</text>
+
+    <!-- Branch 2: ft3 -->
+    <line x1="530" y1="72" x2="562" y2="72" stroke="#b45309" stroke-width="1.6"/>
+    <polygon points="568,72 559,67 559,77" fill="#b45309"/>
+    <rect x="568" y="54" width="550" height="36" rx="4" fill="#fffbeb" stroke="#b45309" stroke-width="1.5"/>
+    <text x="582" y="76" font-size="13" font-weight="800" fill="#b45309">3차 ft3 (8k)</text>
+    <text x="692" y="76" font-size="12.2" fill="#16181d">fix_spread v1 · 10차 첫 성공 / 12-12 계측서 joint2 1,897 거부 · 들림 과보정 규명</text>
+
+    <!-- Branch 3: ft4 (highlighted) -->
+    <line x1="530" y1="118" x2="562" y2="118" stroke="#0a6c74" stroke-width="2"/>
+    <polygon points="568,118 559,113 559,123" fill="#0a6c74"/>
+    <rect x="568" y="100" width="550" height="36" rx="4" fill="#e3f1f2" stroke="#0a6c74" stroke-width="2"/>
+    <text x="582" y="122" font-size="13" font-weight="800" fill="#0a6c74">4차 ft4 (8k)</text>
+    <text x="692" y="122" font-size="12.2" font-weight="700" fill="#16181d">선별 19개 + 개선 fix_spread + 2.5 Hz 평활화 → 실기 두 번 접기 성공 · HF 공개</text>
+  </svg>
+
+  <table>
+    <thead>
+      <tr>
+        <th class="nw">차수 · 모델</th>
+        <th>데이터 · 보정 (공통: 배치 8 · lr 1e-5 · 증강 켬)</th>
+        <th class="nw">스텝 · loss</th>
+        <th class="nw">팔 MAE / 그리퍼</th>
+        <th class="nw">왼손 편향</th>
+        <th>실기 결과 · 다음 차수 근거</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td class="nw"><strong>1차 <code>ft</code></strong><br><span class="sub">12-07</span></td>
+        <td>시연 27개 중 학습 25 · 검증 2 원본<br><span class="sub">출발: 12-05 도식 ACT</span></td>
+        <td class="nw">20,000<br><code>0.093</code></td>
+        <td class="nw">8.41°<br><code>0.079 rad</code></td>
+        <td class="nw">+11.8 mm</td>
+        <td>관문 하한 <code>−0.25</code> 완화 후 7차 근접 정지(19 mm), 9차 잡은 뒤 손 벌림으로 놓침</td>
+      </tr>
+      <tr class="muted">
+        <td class="nw"><strong>2차 <code>ft2</code></strong><br>12-07</td>
+        <td>학습 25개 · <code>clip_actions.py</code> (관문 한계 자르기)<br>출발: <code>ft</code></td>
+        <td class="nw">5,102 / 8,000<br>5K <code>0.082</code></td>
+        <td class="nw">미평가<br>(조기 중단)</td>
+        <td class="nw">미평가</td>
+        <td>관문 하한을 <code>−0.25</code>로 낮춘 뒤 필요성 감소 → 간격 보정(<code>ft3</code>)에 자원 집중</td>
+      </tr>
+      <tr>
+        <td class="nw"><strong>3차 <code>ft3</code></strong><br><span class="sub">12-07</span></td>
+        <td>학습 25개 · <code>fix_spread.py</code> v1 (첫 쥐기 간격 유지)<br><span class="sub">출발: <code>ft</code></span></td>
+        <td class="nw">8,000<br><code>0.079</code></td>
+        <td class="nw">8.06°<br><code>0.076 rad</code></td>
+        <td class="nw">+13.6 mm</td>
+        <td>10차 현장 첫 성공 · 12-12 60초 계측서 <code>left joint2</code> 1,897 거부 및 들림 과보정 규명</td>
+      </tr>
+      <tr class="hl">
+        <td class="nw"><strong>4차 <code>ft4</code></strong><br>12-12</td>
+        <td>선별 19개(6,583f) · 개선 <code>fix_spread</code> + 2.5 Hz 평활화<br>출발: <code>ft</code> (과보정된 <code>ft3</code> 배제)</td>
+        <td class="nw">8,000<br><code>0.077</code></td>
+        <td class="nw">7.87°<br><code>0.073 rad</code></td>
+        <td class="nw">+7.1 mm<br>(열림 +27.4°)</td>
+        <td>12-12 실기 두 번 접기 성공(1× · 15초 영상) · <code>konor234/TowelFolding</code> 모델 공개</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p class="note-line"><strong>핵심 결론:</strong> 들어 올릴 때의 과보정을 줄이고 <code>ft</code>에서 직접 분기해 정제·평활화하자 왼손 안쪽 편향이 <code>ft3 +13.6 mm</code>에서 <code>ft4 +7.1 mm</code>로 절반 가까이 줄며 실기 파지·두 번 접기에 성공했다.</p>
+</section>
+
+<!-- 14 dec12 followup -->
+<section class="slide s-dec12">
+  <p class="kicker">13 12-12 ft4 실기 성공 · 안전 복귀 · 모델 공개</p>
+  <h2>ft4 실기 두 번 접기에 성공하고, 안전 start 복귀와 모델 공개를 마쳤다</h2>
 
   <div class="row">
     <div>
-      <h3>자동화 단위 시험 (<code>pytest</code>, 2026-12-10 실행)</h3>
+      <h3>12-12 평활화 · 복귀 구현 및 모델 공개</h3>
+      <ul class="rl tight">
+        <li><span class="k">행동 평활화 · 실시간 관문 필터 (<code>smooth_actions.py</code> · <code>policy_gate.py</code>)</span>2.5 Hz 영위상 Butterworth로 팔 가속도 <b>38.8%↓</b> · 저크 <b>72.1%↓</b>(그리퍼 차이 0)를 적용하고, 관문에 선택적 1차 저역 통과 필터(<code>--smooth-hz</code>)를 추가</li>
+        <li><span class="k">완료 인식 · 안전 start 복귀 (<code>fold_watch.py</code> · <code>return_start.py</code>)</span>시연 27개 재생 검증 성공 <b>26/26</b> · 오탐 <b>0/1</b>. 실기 <code>./omx return-start --pose start -y</code> 복귀 검증(<code>right→left</code>, 최소 간격 <b>104.3 mm</b>, 모터 43 °C · 오류 0건)</li>
+        <li><span class="k">추론 타임아웃 무조건 복귀 (<code>ui/server.py</code>)</span>완료 판정 또는 자동 정지 시간(<code>limit_s</code>) 만료 시 성공·실패 무관하게 추론 정지·관문 대기 확인 후 <code>start</code>로 복귀하도록 조작판 배포 완료</li>
+        <li><span class="k">모델 공개 (Hugging Face Hub)</span><code>konor234/TowelFolding</code>에 <code>act_towel_half2_ft4_cyclo</code>(198 MB, 8파일) 및 Model Card 업로드·원격 크기 검증 완료</li>
+      </ul>
+    </div>
+
+    <div>
+      <div class="vid r43" data-src="media/04-ft4-real-fold.webp" data-title="12-12 act_towel_half2_ft4_cyclo 실기 두 번 접기 (1× · 15초)"></div>
+      <ul class="rl tight cap-list">
+        <li><span class="k">ft4 실기 시연 (12-12 13:15 · 1× · 15초, 4:3 크롭)</span>1차 반 접기(0–4초) → 재파지 · 2차 반 접기(4–10초) → 눌러 정리 · 팔 회수(10–15초)</li>
+        <li><span class="k">확인 경계</span><code>ft4</code> 실기 1회 성공 영상 및 단발 <code>start</code> 복귀 검증 완료. 동일 조건 반복 성공률과 완료·타임아웃 자동 복귀 연속 실기 확인은 후속 과제</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<!-- 15 verify & sim_package -->
+<section class="slide s-verify">
+  <p class="kicker">14 검증 현황 및 시뮬레이션 연계</p>
+  <h2>단위 시험 275/276을 통과했고, 시연 기반 시뮬레이션 패키지를 추출했다</h2>
+
+  <div class="row">
+    <div>
+      <h3>자동화 단위 시험 (<code>pytest</code>, 2026-12-12 실행)</h3>
       <table>
         <thead>
           <tr>
@@ -882,21 +1035,21 @@ html.mode-all #nav{display:none}
         <tbody>
           <tr>
             <td><code>scripts/test</code></td>
-            <td class="num">104</td>
-            <td class="num"><strong>104 통과</strong></td>
-            <td>가드·관문·감시(16)·요약(18)·보관(7)·규칙</td>
+            <td class="num">113</td>
+            <td class="num"><strong>113 통과</strong></td>
+            <td>가드·관문(필터)·완료 감시·복귀·요약·규칙</td>
           </tr>
           <tr>
             <td><code>ui/test</code></td>
-            <td class="num">35</td>
-            <td class="num"><strong>35 통과</strong></td>
-            <td>조작판 API·녹화 버리기·자동 정지</td>
+            <td class="num">45</td>
+            <td class="num"><strong>45 통과</strong></td>
+            <td>조작판 API·worker 오류·완료/타임아웃 복귀</td>
           </tr>
           <tr>
             <td><code>learning/test</code></td>
-            <td class="num">28</td>
-            <td class="num"><strong>27 통과</strong> · 1 건너뜀</td>
-            <td>기구·<code>fix_spread</code>·판정 (OpenCV 1건 스킵)</td>
+            <td class="num">38</td>
+            <td class="num"><strong>37 통과</strong> · 1 건너뜀</td>
+            <td>기구·<code>fix_spread</code>·평활화·판정 (OpenCV 1건 스킵)</td>
           </tr>
           <tr>
             <td><code>omx_collision_guard</code></td>
@@ -912,9 +1065,9 @@ html.mode-all #nav{display:none}
           </tr>
           <tr class="hl">
             <td><strong>합계</strong></td>
-            <td class="num">247</td>
-            <td class="num">246 통과 · 1 건너뜀</td>
-            <td>가상 하드웨어(mock) 12-05 이후 재회귀 대기</td>
+            <td class="num">276</td>
+            <td class="num">275 통과 · 1 건너뜀</td>
+            <td>OpenCV 컨테이너 학습 시험 21/21 별도 통과 · 가상 하드웨어 재회귀 대기</td>
           </tr>
         </tbody>
       </table>
@@ -931,29 +1084,29 @@ html.mode-all #nav{display:none}
   </div>
 </section>
 
-<!-- 14 next -->
+<!-- 16 next -->
 <section class="slide s-next">
-  <p class="kicker">13 남은 과제와 다음 단계</p>
-  <h2>반복 성공률 정량 측정에서 완료 인식 복귀, 정규 1–5단계까지</h2>
+  <p class="kicker">15 남은 과제와 다음 단계</p>
+  <h2>자동 복귀 연속 실기 검증·시뮬레이션 폐루프에서 정규 1–5단계까지</h2>
 
   <div class="row">
     <div>
       <h3>우선 과제 · 반씩 두 번 접기 (<code>TODOs.md</code>)</h3>
       <ol class="steps">
-        <li><span>실기 반복 성공률 측정<span class="r"><code>ft3</code>·시작 자세·수건 배치 고정 실행, 위 카메라 <code>judge</code> 및 관문 통계 기록</span></span></li>
+        <li><span>완료 인식·타임아웃 자동 <code>start</code> 복귀 연속 실기 검증<span class="r">단발 <code>start</code> 복귀(104.3 mm)는 실기 확인 완료. 추론 완료 판정·타임아웃 종료 후 자동 <code>start</code> 복귀까지 연속 동작 확인</span></span></li>
+        <li><span>실기 반복 성공률 정량 측정<span class="r"><code>act_towel_half2_ft4_cyclo</code>·시작 자세·수건 배치 고정 실행, 위 카메라 <code>judge</code> 및 관문 통계 시도별 누적</span></span></li>
         <li><span>시뮬레이션 폐루프 성공률 측정<span class="r"><code>sim_package</code>로 시연 행동을 먼저 재생해 물리 파라미터를 맞춘 뒤 정책 평가</span></span></li>
-        <li><span>행동 노이즈 리덕션<span class="r">그리퍼 여닫기는 유지하고 관절 명령 고주파를 완화해 가속도 크기·성공률 비교</span></span></li>
-        <li><span>작업 완료 인식 및 자동 복귀<span class="r">위 카메라가 두 번 접기 성공 판정 시 추론 정지 후 <code>goto</code>로 시작 자세 복귀</span></span></li>
-        <li><span>고품질 추가 시연 및 미세조정<span class="r">쥔 뒤 벌리지 않고 1–2초 유지, 그리퍼를 크게 연 접근 시연 보강</span></span></li>
+        <li><span><code>ft4</code> 실시간 관문 필터·추가 시연 미세조정<span class="r">반복 평가 결과에 따라 <code>policy_gate</code> <code>--smooth-hz</code> 조합 및 고품질 시연 보강</span></span></li>
+        <li><span>정규 1–5단계 정식 이행 (PLAN.md)<span class="r">300 × 215 mm 수건 시연(T1 50회·T2 100회 시작), 선발 평가 20회(≥14/20)·최종 연속 30회(≥21/30)</span></span></li>
       </ol>
     </div>
 
     <div>
-      <h3>시스템 정비 및 정규 계획</h3>
+      <h3>시스템 정비 및 후속 확인</h3>
       <ul class="rl">
         <li><span class="k">관문 · 충돌 방지 정합성</span>쉬는 자세 2번 관절(−107°) 거부를 관문 하한 조정과 시연 자세 제한 중 택일, 두 번째 접기(20 mm 이내) 충돌 방지 간격 조정</li>
-        <li><span class="k">인프라 · 안전 확인</span>팔 연결 PC 반복 원격 단절 원인 파악, worker 정지 중 <code>START</code> 차단, <code>LEADER_MIN_VOLTAGE=32</code> 실제 EEPROM 기록·복원력 확인</li>
-        <li><span class="k">정규 1–5단계 정식 이행 (PLAN.md)</span>충돌 방지 기본 꺼짐 이후 가상 하드웨어 재회귀, 모터 주기 시험, 300 × 215 mm 수건 시연(T1 50회·T2 100회 시작), 선발 평가 20회(≥14/20)·최종 연속 30회(≥21/30, 70%)</li>
+        <li><span class="k">시스템 안정성 · EEPROM 확인</span>반복 원격 단절 원인 파악 및 worker 방어 보강, <code>LEADER_MIN_VOLTAGE=32</code> 실제 EEPROM 기록·복원력 확인</li>
+        <li><span class="k">가상 하드웨어 회귀 · 공개 자산</span>충돌 방지 기본 꺼짐 이후 가상 하드웨어 재회귀·모터 주기 시험, Hugging Face(<code>konor234/TowelFolding</code>) 기반 반복 평가 결과 갱신</li>
       </ul>
     </div>
   </div>
@@ -961,7 +1114,9 @@ html.mode-all #nav{display:none}
 
 </main>
 
-<div id="nav"><button id="prev" aria-label="이전">◀</button><span class="cnt" id="cnt"></span><button id="next" aria-label="다음">▶</button><button id="all" aria-label="전체 보기">☰</button><button id="fs" aria-label="전체 화면">⛶</button></div>
+<div id="nav">
+  <button id="prev" type="button" aria-label="이전">◀</button><span class="cnt" id="cnt"></span><button id="next" type="button" aria-label="다음">▶</button><button id="all" type="button" aria-label="전체 보기">☰</button><button id="fs" type="button" aria-label="전체 화면">⛶</button>
+</div>
 
 <script>
 (function(){
@@ -984,7 +1139,7 @@ html.mode-all #nav{display:none}
     box.title=src;
     box.appendChild(ph);
     if(/\.(webp|gif|png|jpe?g)$/i.test(src)){
-      var im=new Image();im.alt=box.getAttribute('data-title')||'';
+      var im=new Image();im.alt=box.getAttribute('data-title')||'';im.dataset.origSrc=src;
       im.addEventListener('load',function(){box.classList.add('ready');},{once:true});
       box.appendChild(im);im.src=src;return;
     }
@@ -1012,6 +1167,7 @@ html.mode-all #nav{display:none}
     frames.forEach(function(f,k){
       var on=k===cur;f.classList.toggle('on',on);
       if(!on)[].slice.call(f.querySelectorAll('video')).forEach(function(v){v.pause();});
+      if(on)[].slice.call(f.querySelectorAll('.vid img')).forEach(function(im){var s=im.dataset.origSrc;if(s&&/\.(webp|gif)$/i.test(s)){im.src='';im.src=s;}});
     });
     document.getElementById('cnt').textContent=(cur+1)+' / '+n;
     try{history.replaceState(null,'','#'+(cur+1));}catch(e){}
@@ -1035,12 +1191,12 @@ html.mode-all #nav{display:none}
   document.getElementById('fs').onclick=function(){if(document.fullscreenElement)document.exitFullscreen();else document.documentElement.requestFullscreen&&document.documentElement.requestFullscreen();};
   document.addEventListener('keydown',function(e){
     if(e.target&&e.target.tagName==='VIDEO'&&(e.key===' '||e.key==='ArrowLeft'||e.key==='ArrowRight'))return;
-    if(e.target&&e.target.closest&&e.target.closest('a')&&(e.key==='Enter'||e.key===' '))return;
+    if(e.target&&e.target.closest&&e.target.closest('#nav button,a')&&(e.key==='Enter'||e.key===' '))return;
     var k=e.key;
     if(k==='ArrowRight'||k==='PageDown'||k===' '||k==='Enter'){show(cur+1);e.preventDefault();}
     else if(k==='ArrowLeft'||k==='PageUp'||k==='Backspace'){show(cur-1);e.preventDefault();}
-    else if(k==='Home'){show(0);}
-    else if(k==='End'){show(n-1);}
+    else if(k==='Home'){show(0);e.preventDefault();}
+    else if(k==='End'){show(n-1);e.preventDefault();}
     else if(k==='f'||k==='F'){document.getElementById('fs').click();}
   });
 })();
