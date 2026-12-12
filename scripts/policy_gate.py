@@ -23,6 +23,8 @@ try:
         ARMS,
         CAMERAS,
         JOINTS,
+        get_pose,
+        load_poses,
         order_arm_values,
         pack_dual_values,
         prefixed_joints,
@@ -33,6 +35,8 @@ except ImportError:  # pragma: no cover - package import fallback
         ARMS,
         CAMERAS,
         JOINTS,
+        get_pose,
+        load_poses,
         order_arm_values,
         pack_dual_values,
         prefixed_joints,
@@ -338,6 +342,19 @@ def parse_motor_status_json(payload: str) -> tuple[bool, str | None]:
     return True, None
 
 
+@dataclass(frozen=True)
+class LeftApproach:
+    start: tuple[float, ...]
+    tolerance_rad: float
+    open_scale: float
+
+    def matches(self, measured: Sequence[float]) -> bool:
+        return measured[5] > 0 and all(
+            abs(actual - expected) <= self.tolerance_rad
+            for actual, expected in zip(measured[:5], self.start[:5])
+        )
+
+
 class PolicyGate:
     """Pure state machine for dual-arm policy command validation, clamping, and halt."""
 
@@ -351,6 +368,7 @@ class PolicyGate:
         monitor_timeout_s: float,
         output_prefixed: bool = False,
         arm_cutoff_hz: float | None = None,
+        left_approach: LeftApproach | None = None,
     ) -> None:
         self.joint_limits = normalize_joint_limits(joint_limits)
         self.max_step = normalize_max_step(max_step)
@@ -359,6 +377,8 @@ class PolicyGate:
         self.monitor_timeout_s = _positive_float(monitor_timeout_s, 'monitor_timeout_s')
         self.output_prefixed = bool(output_prefixed)
         self.arm_cutoff_hz = _positive_float(arm_cutoff_hz, 'arm_cutoff_hz') if arm_cutoff_hz is not None else None
+        self.left_approach = left_approach
+        self.left_approaching = False
 
         self.active = False
         self.stopped = False
@@ -443,6 +463,7 @@ class PolicyGate:
         self.current_pose = {arm: None for arm in ARMS}
         self.prev_target = None
         self.last_step_time = None
+        self.left_approaching = False
         self.last_state_time = {arm: None for arm in ARMS}
         self.last_image_time = {cam: None for cam in CAMERAS}
         self.last_motor_status_time = None
@@ -669,6 +690,17 @@ class PolicyGate:
         else:
             filtered = parsed
 
+        if self.left_approach is not None:
+            if self.prev_target is None:
+                self.left_approaching = self.left_approach.matches(reference['left'])
+            opening = parsed['left'][5]
+            if opening <= 0:
+                self.left_approaching = False
+            if self.left_approaching:
+                _, limit = self.joint_limits['left'][5]
+                boosted = min(opening * self.left_approach.open_scale, self.left_approach.start[5], limit)
+                filtered['left'][5] = max(opening, boosted)
+
         clamped = clamp_step(filtered, reference, self.max_step)
         self.prev_target = clamped
         self.last_step_time = now_f
@@ -722,11 +754,12 @@ _SECTIONS = {
 }
 _OPTIONAL_SECTIONS = {
     'smooth': ('arm_cutoff_hz',),
+    'approach': ('left_open_scale',),
 }
 
 
 def load_config(path: str = DEFAULT_CONFIG) -> dict[str, Any]:
-    """Read configs/dual_arm.yaml. Every value is required; nothing is filled in."""
+    """Read configs/dual_arm.yaml without filling missing values."""
     import yaml
 
     if not os.path.isfile(path):
@@ -759,6 +792,8 @@ def load_config(path: str = DEFAULT_CONFIG) -> dict[str, Any]:
         if not isinstance(entry, Mapping) or set(entry) != set(keys):
             raise ValueError(f'{section} 에는 {", ".join(keys)} 만 적습니다: {entry!r}')
         config[section] = {k: _positive_float(entry[k], f'{section}.{k}') for k in keys}
+    if 'approach' in config and config['approach']['left_open_scale'] < 1:
+        raise ValueError('approach.left_open_scale은 1 이상이어야 합니다.')
     return config
 
 
@@ -874,6 +909,7 @@ class GateNode:  # pragma: no cover - needs ROS and the Cyclo interfaces package
         record_path: str | None,
         *,
         arm_cutoff_hz: float | None = None,
+        left_approach: LeftApproach | None = None,
     ) -> None:
         from rclpy.qos import qos_profile_sensor_data
         from sensor_msgs.msg import CompressedImage, JointState
@@ -900,7 +936,7 @@ class GateNode:  # pragma: no cover - needs ROS and the Cyclo interfaces package
             joint_limits=config['limits'], max_step=config['max_step'],
             state_timeout_s=timeouts['state_s'], image_timeout_s=timeouts['image_s'],
             monitor_timeout_s=timeouts['monitor_s'],
-            arm_cutoff_hz=arm_cutoff_hz)
+            arm_cutoff_hz=arm_cutoff_hz, left_approach=left_approach)
         self.settings = config['gate']
         self.pairer = StepPairer(self.settings['pair_window_s'])
         self.trial = 0
@@ -938,7 +974,9 @@ class GateNode:  # pragma: no cover - needs ROS and the Cyclo interfaces package
             f'{GUARD_INPUT_TOPICS["left"]}, {GUARD_INPUT_TOPICS["right"]}. '
             'A trial starts with the first policy target after a pause.')
         if self.gate.arm_cutoff_hz is not None:
-            self.log.info(f'Arm low-pass filter enabled: arm_cutoff_hz={self.gate.arm_cutoff_hz:g} Hz (grippers untouched).')
+            self.log.info(f'Arm low-pass filter enabled: arm_cutoff_hz={self.gate.arm_cutoff_hz:g} Hz.')
+        if left_approach is not None:
+            self.log.info(f'Left gripper opening scale at approach: {left_approach.open_scale:g}.')
 
     @staticmethod
     def now() -> float:
@@ -1192,6 +1230,12 @@ def main(argv: Sequence[str] | None = None) -> int:  # pragma: no cover - needs 
     args = parser.parse_args(args_in)
     try:
         config = load_config(args.config)
+        left_approach = None
+        if approach := config.get('approach'):
+            poses_path = os.path.join(os.path.dirname(args.config), 'poses.yaml')
+            start = get_pose(load_poses(poses_path, require_standard=False), 'start', radians=True)
+            left_approach = LeftApproach(
+                tuple(start['left']), math.radians(config['pose']['tolerance_deg']), approach['left_open_scale'])
     except ValueError as error:
         print(error, file=sys.stderr)
         return 2
@@ -1209,7 +1253,7 @@ def main(argv: Sequence[str] | None = None) -> int:  # pragma: no cover - needs 
         return 1
     rclpy.init(args=sys.argv if argv is None else None)
     node = rclpy.create_node('policy_gate')
-    GateNode(node, config, args.record, arm_cutoff_hz=arm_cutoff_hz)
+    GateNode(node, config, args.record, arm_cutoff_hz=arm_cutoff_hz, left_approach=left_approach)
     try:
         rclpy.spin(node)
     except (KeyboardInterrupt, ExternalShutdownException):

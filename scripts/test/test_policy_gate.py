@@ -13,6 +13,7 @@ from dual_arm import JOINTS, prefixed_joints  # noqa: E402
 from policy_gate import (  # noqa: E402
     INFERENCE_COMMAND_SERVICE,
     INFERENCE_STOP_COMMAND,
+    LeftApproach,
     PolicyGate,
     load_config,
     smooth_step,
@@ -39,7 +40,7 @@ MAX_STEP = {
 }
 
 
-def make_gate(output_prefixed=False):
+def make_gate(output_prefixed=False, left_approach=None):
     return PolicyGate(
         joint_limits=JOINT_LIMITS,
         max_step=MAX_STEP,
@@ -47,6 +48,7 @@ def make_gate(output_prefixed=False):
         image_timeout_s=0.5,
         monitor_timeout_s=3.0,
         output_prefixed=output_prefixed,
+        left_approach=left_approach,
     )
 
 
@@ -61,6 +63,48 @@ def feed_ready(gate, now, left_pose=None, right_pose=None):
 
 
 class PolicyGateTest(unittest.TestCase):
+
+    def test_left_opening_boost_stops_at_first_closing_command(self):
+        start = (0.0, -0.5, 0.5, 0.4, 0.0, 0.014)
+        gate = make_gate(left_approach=LeftApproach(start, 0.03, 1.5))
+        gate.start_trial(0.0)
+        feed_ready(gate, 0.0, start, start)
+        right = (JOINTS, [*start[:5], 0.010])
+
+        def send(now, opening):
+            left = (JOINTS, [*start[:5], opening])
+            result = gate.submit_step(left, right, now)
+            self.assertTrue(result.accepted)
+            self.assertEqual(result.targets['left'][1][:5], list(start[:5]))
+            self.assertAlmostEqual(result.targets['right'][1][5], 0.010)
+            return result.targets['left'][1][5]
+
+        self.assertAlmostEqual(send(0.01, 0.008), 0.012)
+        self.assertAlmostEqual(send(0.02, 0.010), 0.014)
+        self.assertAlmostEqual(send(0.03, -0.005), 0.009)
+        self.assertAlmostEqual(send(0.04, -0.005), 0.004)
+        self.assertAlmostEqual(send(0.05, -0.005), -0.001)
+        self.assertAlmostEqual(send(0.06, -0.005), -0.005)
+        self.assertAlmostEqual(send(0.07, 0.008), 0.0)
+        self.assertAlmostEqual(send(0.08, 0.008), 0.005)
+        self.assertAlmostEqual(send(0.09, 0.008), 0.008)
+
+        gate.start_trial(1.0)
+        feed_ready(gate, 1.0, start, start)
+        self.assertAlmostEqual(send(1.01, 0.008), 0.012)
+
+    def test_left_opening_boost_requires_start_with_gripper_open(self):
+        start = (0.0, -0.5, 0.5, 0.4, 0.0, 0.014)
+        approach = LeftApproach(start, 0.03, 1.5)
+        for measured, opening in (((0.1, *start[1:]), 0.010), ((*start[:5], 0.0), 0.004)):
+            with self.subTest(measured=measured):
+                gate = make_gate(left_approach=approach)
+                gate.start_trial(0.0)
+                feed_ready(gate, 0.0, measured, start)
+                left = (JOINTS, [*measured[:5], opening])
+                result = gate.submit_step(left, (JOINTS, start), 0.01)
+                self.assertTrue(result.accepted)
+                self.assertAlmostEqual(result.targets['left'][1][5], opening)
 
     def test_tc_dua_007_01_step_validation_and_limits(self):
         """TC-DUA-007-01: reject out-of-range, non-finite, or missing-arm steps without output."""
