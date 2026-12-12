@@ -1,4 +1,5 @@
 """real_towel.py 의 순수 함수: 기구, 계획 속도, 카메라 보정, 수건 검출, 접기 계획."""
+import math
 import os
 import sys
 import unittest
@@ -155,6 +156,51 @@ class DemoCorrection(unittest.TestCase):
         new, info = fs.fix_episode(acts, acts)
         self.assertEqual(info['frames'], 0)
         np.testing.assert_allclose(new, acts)
+
+    def test_max_z_max_dq_and_max_seg_frames(self):
+        acts = self.demo()
+        left0, _ = fs.tips(acts)
+        new_z, _ = fs.fix_episode(acts, acts, max_dq=0.03, max_z=40.0, max_seg_frames=20)
+        self.assertLessEqual(float(np.abs(new_z[:, 0] - acts[:, 0]).max()), 0.03 + 1e-12)
+        self.assertLessEqual(float(np.abs(new_z[:, 6] - acts[:, 6]).max()), 0.03 + 1e-12)
+        cut_i = int(np.argmax(left0[:, 2] > 40.0))
+        self.assertGreater(float(np.abs(new_z[cut_i - 1, 0] - acts[cut_i - 1, 0])), 1e-4)
+        np.testing.assert_allclose(new_z[-1], acts[-1])
+
+        new_seg, info_seg = fs.fix_episode(acts, acts, max_seg_frames=5)
+        self.assertLessEqual(info_seg['frames'], 5 + fs.TAPER)
+        np.testing.assert_allclose(new_seg[-1], acts[-1])
+
+    def test_left_min_open_boosts_only_pre_grasp_open_frames(self):
+        acts = self.demo()
+        acts[:10, 5] = 0.25
+        acts[40:, 5] = 0.25
+        target_rad = math.radians(32.0)
+        new, info = fs.fix_episode(acts, acts, left_min_open_rad=target_rad)
+        self.assertTrue(info['left_open_boosted'])
+        self.assertAlmostEqual(float(new[:10, 5].max()), target_rad, places=6)
+        self.assertEqual(float(new[0, 5]), float(acts[0, 5]))
+        closed_mask = acts[:, 5] <= 0.0
+        self.assertTrue(np.array_equal(new[closed_mask, 5], acts[closed_mask, 5]))
+        self.assertTrue(np.array_equal(new[40:, 5], acts[40:, 5]))
+
+    def test_left_outward_shifts_tip_outward_around_grasp(self):
+        rows, prev = [], None
+        for i in range(80):
+            g = -0.19 if 40 <= i < 65 else 0.65
+            ql = gen.solve('left', -120.0, 250.0, 20.0, 45.0, None if prev is None else prev[0])
+            qr = gen.solve('right', 120.0, 250.0, 20.0, 45.0, None if prev is None else prev[1])
+            prev = (ql, qr)
+            rows.append(ql + [g] + qr + [g])
+        acts = np.array(rows)
+        new, info = fs.fix_episode(acts, acts, left_outward_rad=0.05)
+        self.assertAlmostEqual(info['left_outward_deg'], math.degrees(0.05), places=6)
+        self.assertAlmostEqual(float(new[0, 0]), float(acts[0, 0]), places=12)
+        self.assertAlmostEqual(float(new[-1, 0]), float(acts[-1, 0]), places=12)
+        self.assertAlmostEqual(float(new[40, 0]), float(acts[40, 0] + 0.05), places=12)
+        left0, _ = fs.tips(acts)
+        left1, _ = fs.tips(new)
+        self.assertLess(float(left1[40, 0]), float(left0[40, 0]) - 5.0)
 
     def test_clip_bounds_follow_joint_order(self):
         limits = {'joint1': [-1.5, 1.5], 'joint2': [-1.81, 1.6], 'joint3': [-1.5, 1.6], 'joint4': [-3, 3],

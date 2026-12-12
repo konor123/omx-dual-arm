@@ -910,9 +910,17 @@ def cmd_grasp(bot, a):  # pragma: no cover - needs ROS
 
 
 def cmd_goto(bot, a):  # pragma: no cover - needs ROS
-    """충돌 방지 없이 켰을 때(./omx pose 불가) 두 팔을 주어진 자세(도)로 한 팔씩 옮긴다.
+    """충돌 방지 없이 켰을 때(./omx pose 불가) 두 팔을 주어진 자세(도 또는 poses.yaml 이름)로 한 팔씩 옮긴다.
     두 순서(오른팔 먼저, 왼팔 먼저)의 계획에서 두 팔 간격을 미리 재고, 25 mm 넘는 순서로만 움직인다."""
-    target = np.radians([float(v) for v in a.left.split(',')] + [float(v) for v in a.right.split(',')])
+    if a.pose:
+        from dual_arm import get_pose, load_poses
+        poses = load_poses(a.poses_file, require_standard=False)
+        td = get_pose(poses, a.pose, radians=True)
+        target = np.array(td['left'] + td['right'], dtype=np.float64)
+    else:
+        if not a.left or not a.right:
+            return '--pose 또는 --left, --right 를 모두 적으세요'
+        target = np.radians([float(v) for v in a.left.split(',')] + [float(v) for v in a.right.split(',')])
     if len(target) != 12:
         return '--left, --right 는 관절 1~5와 그리퍼 여섯 값(도)입니다'
     bot.spin(0.2)
@@ -958,6 +966,8 @@ def main(argv=None) -> int:  # pragma: no cover - needs ROS
     ap.add_argument('--at', help='grasp: 잡을 점 x,y mm(없으면 가까운 변)')
     ap.add_argument('--left', help='goto: 왼팔 관절 1~5, 그리퍼(도, 쉼표)')
     ap.add_argument('--right', help='goto: 오른팔 관절 1~5, 그리퍼(도, 쉼표)')
+    ap.add_argument('--pose', help='goto: configs/poses.yaml 의 자세 이름')
+    ap.add_argument('--poses-file', default=os.path.join(REPO, 'configs', 'poses.yaml'), help='goto: poses.yaml 경로')
     ap.add_argument('--close-rise', type=float, default=0.0, help='grasp: 닫는 동안 올릴 mm')
     ap.add_argument('--stop-after', choices=('fold1',))
     ap.add_argument('--force-drag', action='store_true')

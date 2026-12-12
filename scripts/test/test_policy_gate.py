@@ -1,7 +1,10 @@
 import math
 import os
 import sys
+import tempfile
 import unittest
+
+import yaml
 
 SCRIPTS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, SCRIPTS)
@@ -11,6 +14,8 @@ from policy_gate import (  # noqa: E402
     INFERENCE_COMMAND_SERVICE,
     INFERENCE_STOP_COMMAND,
     PolicyGate,
+    load_config,
+    smooth_step,
     split_step,
     trial_summary,
 )
@@ -310,6 +315,86 @@ class TrialSummaryTest(unittest.TestCase):
         self.assertEqual((s['trial_running'], s['result'], s['stop_reason']), (False, 'stopped', 'alarm'))
         s['reject_reasons']['x'] = 1
         self.assertNotIn('x', record['reject_reasons'])
+
+
+class SmoothStepTest(unittest.TestCase):
+
+    def test_smooth_step_filters_arms_leaves_gripper_and_scales_with_dt(self):
+        ref = {'left': [0.0, -0.5, 0.5, 0.4, 0.0, 0.1], 'right': [0.0, -0.5, 0.5, 0.4, 0.0, 0.2]}
+        tgt = {'left': [0.4, -0.1, 0.9, 0.8, 0.3, -0.01], 'right': [-0.4, -0.1, 0.9, 0.8, -0.3, 0.02]}
+        s_fast = smooth_step(tgt, ref, dt=0.01, arm_cutoff_hz=4.0)
+        s_slow = smooth_step(tgt, ref, dt=0.05, arm_cutoff_hz=4.0)
+
+        self.assertEqual(s_fast['left'][5], -0.01)
+        self.assertEqual(s_fast['right'][5], 0.02)
+        for i in range(5):
+            self.assertGreater(abs(s_slow['left'][i] - ref['left'][i]), abs(s_fast['left'][i] - ref['left'][i]))
+            self.assertLess(abs(s_fast['left'][i] - ref['left'][i]), abs(tgt['left'][i] - ref['left'][i]))
+
+        # 100 Hz 5회와 20 Hz 1회(총 0.05 s)의 응답이 비슷한 크기다(주기 독립성)
+        cur = dict(ref)
+        for _ in range(5):
+            cur = smooth_step(tgt, cur, dt=0.01, arm_cutoff_hz=2.0)
+        s_slow2 = smooth_step(tgt, ref, dt=0.05, arm_cutoff_hz=2.0)
+        self.assertAlmostEqual(cur['left'][0], s_slow2['left'][0], delta=0.04)
+
+    def test_policy_gate_smoothing_reduces_acc_and_keeps_validation_and_max_step(self):
+        base = [0.0, -0.5, 0.5, 0.4, 0.0, 0.01]
+        g_raw = PolicyGate(joint_limits=JOINT_LIMITS, max_step=MAX_STEP,
+                           state_timeout_s=0.5, image_timeout_s=0.5, monitor_timeout_s=3.0)
+        g_sm = PolicyGate(joint_limits=JOINT_LIMITS, max_step=MAX_STEP,
+                          state_timeout_s=0.5, image_timeout_s=0.5, monitor_timeout_s=3.0, arm_cutoff_hz=3.0)
+        for g in (g_raw, g_sm):
+            g.start_trial(0.0)
+            feed_ready(g, 0.0, base, base)
+
+        # 한계 바깥 목표는 평활화 전에 거부된다
+        bad = (JOINTS, [2.0, -0.5, 0.5, 0.4, 0.0, 0.01])
+        self.assertFalse(g_sm.submit_step(bad, (JOINTS, base), 0.01).accepted)
+
+        raw_seq, sm_seq = [], []
+        for k in range(1, 30):
+            t = k * 0.01
+            feed_ready(g_raw, t, base, base)
+            feed_ready(g_sm, t, base, base)
+            osc = 0.04 if k % 2 else -0.04
+            step = (JOINTS, [osc, -0.5, 0.5, 0.4, 0.0, 0.015])
+            dr = g_raw.submit_step(step, (JOINTS, base), t)
+            ds = g_sm.submit_step(step, (JOINTS, base), t)
+            self.assertTrue(dr.accepted and ds.accepted)
+            self.assertEqual(ds.targets['left'][1][5], dr.targets['left'][1][5])  # 그리퍼는 필터 전후 동일
+            raw_seq.append(dr.targets['left'][1][0])
+            sm_seq.append(ds.targets['left'][1][0])
+
+        acc_raw = sum(abs(raw_seq[i + 2] - 2 * raw_seq[i + 1] + raw_seq[i]) for i in range(len(raw_seq) - 2))
+        acc_sm = sum(abs(sm_seq[i + 2] - 2 * sm_seq[i + 1] + sm_seq[i]) for i in range(len(sm_seq) - 2))
+        self.assertLess(acc_sm, acc_raw * 0.5)
+
+        # 새 시도에서는 필터 시각 기준이 초기화된다
+        g_sm.start_trial(10.0)
+        self.assertIsNone(g_sm.last_step_time)
+
+    def test_load_config_optional_smooth_section(self):
+        example = os.path.join(os.path.dirname(SCRIPTS), 'configs', 'dual_arm.example.yaml')
+        base = load_config(example)
+        self.assertNotIn('smooth', base)
+
+        with open(example, encoding='utf-8') as f:
+            raw = yaml.safe_load(f)
+        with tempfile.TemporaryDirectory() as tmp:
+            p = os.path.join(tmp, 'dual_arm.yaml')
+            raw['smooth'] = {'arm_cutoff_hz': 4.0}
+            with open(p, 'w', encoding='utf-8') as f:
+                yaml.safe_dump(raw, f)
+            loaded = load_config(p)
+            self.assertEqual(loaded['smooth'], {'arm_cutoff_hz': 4.0})
+
+            for bad in ({'arm_cutoff_hz': 0.0}, {'arm_cutoff_hz': 4.0, 'extra': 1}, {}):
+                raw['smooth'] = bad
+                with open(p, 'w', encoding='utf-8') as f:
+                    yaml.safe_dump(raw, f)
+                with self.assertRaises(ValueError):
+                    load_config(p)
 
 
 if __name__ == '__main__':

@@ -237,6 +237,28 @@ def clamp_step(
     return clamped
 
 
+def smooth_step(
+    targets: Mapping[str, Sequence[float]],
+    reference: Mapping[str, Sequence[float]],
+    dt: float,
+    arm_cutoff_hz: float,
+) -> dict[str, list[float]]:
+    """Rate-independent 1st-order low-pass filter on arm joints (0..4); gripper passes through untouched."""
+    cutoff = _positive_float(arm_cutoff_hz, 'arm_cutoff_hz')
+    dt_f = _finite_float(dt, 'dt')
+    dt_clamped = min(max(dt_f, 0.002), 0.2)
+    rc = 1.0 / (2.0 * math.pi * cutoff)
+    alpha = dt_clamped / (rc + dt_clamped)
+    smoothed: dict[str, list[float]] = {}
+    for arm in ARMS:
+        arm_targets = targets[arm]
+        arm_ref = reference[arm]
+        arm_vals = [float(ref) + alpha * (float(tgt) - float(ref)) for tgt, ref in zip(arm_targets[:5], arm_ref[:5])]
+        arm_vals.append(float(arm_targets[5]))
+        smoothed[arm] = arm_vals
+    return smoothed
+
+
 def parse_guard_event_json(payload: str) -> dict[str, Any]:
     """Parse and validate a /collision_guard/events JSON payload."""
     if not isinstance(payload, str):
@@ -328,6 +350,7 @@ class PolicyGate:
         image_timeout_s: float,
         monitor_timeout_s: float,
         output_prefixed: bool = False,
+        arm_cutoff_hz: float | None = None,
     ) -> None:
         self.joint_limits = normalize_joint_limits(joint_limits)
         self.max_step = normalize_max_step(max_step)
@@ -335,6 +358,7 @@ class PolicyGate:
         self.image_timeout_s = _positive_float(image_timeout_s, 'image_timeout_s')
         self.monitor_timeout_s = _positive_float(monitor_timeout_s, 'monitor_timeout_s')
         self.output_prefixed = bool(output_prefixed)
+        self.arm_cutoff_hz = _positive_float(arm_cutoff_hz, 'arm_cutoff_hz') if arm_cutoff_hz is not None else None
 
         self.active = False
         self.stopped = False
@@ -344,6 +368,7 @@ class PolicyGate:
 
         self.current_pose: dict[str, list[float] | None] = {arm: None for arm in ARMS}
         self.prev_target: dict[str, list[float]] | None = None
+        self.last_step_time: float | None = None
         self.last_state_time: dict[str, float | None] = {arm: None for arm in ARMS}
         self.last_image_time: dict[str, float | None] = {cam: None for cam in CAMERAS}
         self.last_motor_status_time: float | None = None
@@ -394,6 +419,7 @@ class PolicyGate:
         self.active = False
         self.stopped = False
         self.stop_reason = None
+        self.last_step_time = None
         self._pending.clear()
         self._stop_action_emitted = False
         self.stop_service_ok = None
@@ -416,6 +442,7 @@ class PolicyGate:
 
         self.current_pose = {arm: None for arm in ARMS}
         self.prev_target = None
+        self.last_step_time = None
         self.last_state_time = {arm: None for arm in ARMS}
         self.last_image_time = {cam: None for cam in CAMERAS}
         self.last_motor_status_time = None
@@ -636,8 +663,15 @@ class PolicyGate:
         else:
             reference = self.prev_target
 
-        clamped = clamp_step(parsed, reference, self.max_step)
+        if self.arm_cutoff_hz is not None:
+            dt = 0.01 if self.last_step_time is None else (now_f - self.last_step_time)
+            filtered = smooth_step(parsed, reference, dt, self.arm_cutoff_hz)
+        else:
+            filtered = parsed
+
+        clamped = clamp_step(filtered, reference, self.max_step)
         self.prev_target = clamped
+        self.last_step_time = now_f
         formatted = {
             arm: (self._output_names(arm), list(clamped[arm]))
             for arm in ARMS
@@ -686,6 +720,9 @@ _SECTIONS = {
     'gate': ('pair_window_s', 'idle_gap_s', 'stop_confirm_s', 'still_rad', 'still_s'),
     'pose': ('speed', 'tolerance_deg', 'timeout_s'),
 }
+_OPTIONAL_SECTIONS = {
+    'smooth': ('arm_cutoff_hz',),
+}
 
 
 def load_config(path: str = DEFAULT_CONFIG) -> dict[str, Any]:
@@ -701,7 +738,7 @@ def load_config(path: str = DEFAULT_CONFIG) -> dict[str, Any]:
             raise ValueError(f'{os.path.basename(path)} 을 읽지 못했습니다: {exc}') from exc
     if not isinstance(data, Mapping):
         raise ValueError(f'{os.path.basename(path)} 의 최상위는 매핑이어야 합니다.')
-    unknown = [k for k in data if k not in _SECTIONS]
+    unknown = [k for k in data if k not in _SECTIONS and k not in _OPTIONAL_SECTIONS]
     missing = [k for k in _SECTIONS if k not in data]
     if unknown or missing:
         raise ValueError(f'{os.path.basename(path)}: 알 수 없는 항목 {unknown}, 빠진 항목 {missing}')
@@ -710,6 +747,13 @@ def load_config(path: str = DEFAULT_CONFIG) -> dict[str, Any]:
     config: dict[str, Any] = {'limits': data['limits'], 'max_step': data['max_step']}
     for section, keys in _SECTIONS.items():
         if keys is None:
+            continue
+        entry = data[section]
+        if not isinstance(entry, Mapping) or set(entry) != set(keys):
+            raise ValueError(f'{section} 에는 {", ".join(keys)} 만 적습니다: {entry!r}')
+        config[section] = {k: _positive_float(entry[k], f'{section}.{k}') for k in keys}
+    for section, keys in _OPTIONAL_SECTIONS.items():
+        if section not in data:
             continue
         entry = data[section]
         if not isinstance(entry, Mapping) or set(entry) != set(keys):
@@ -823,7 +867,14 @@ class _ArmStill:
 class GateNode:  # pragma: no cover - needs ROS and the Cyclo interfaces package
     """Policy gate between the omx_dual action topics and the collision guard inputs."""
 
-    def __init__(self, node, config: Mapping[str, Any], record_path: str | None) -> None:
+    def __init__(
+        self,
+        node,
+        config: Mapping[str, Any],
+        record_path: str | None,
+        *,
+        arm_cutoff_hz: float | None = None,
+    ) -> None:
         from rclpy.qos import qos_profile_sensor_data
         from sensor_msgs.msg import CompressedImage, JointState
         from std_msgs.msg import String
@@ -843,10 +894,13 @@ class GateNode:  # pragma: no cover - needs ROS and the Cyclo interfaces package
         self.config = config
         self.record_path = record_path
         timeouts = config['timeouts']
+        if arm_cutoff_hz is None:
+            arm_cutoff_hz = (config.get('smooth') or {}).get('arm_cutoff_hz')
         self.gate = PolicyGate(
             joint_limits=config['limits'], max_step=config['max_step'],
             state_timeout_s=timeouts['state_s'], image_timeout_s=timeouts['image_s'],
-            monitor_timeout_s=timeouts['monitor_s'])
+            monitor_timeout_s=timeouts['monitor_s'],
+            arm_cutoff_hz=arm_cutoff_hz)
         self.settings = config['gate']
         self.pairer = StepPairer(self.settings['pair_window_s'])
         self.trial = 0
@@ -883,6 +937,8 @@ class GateNode:  # pragma: no cover - needs ROS and the Cyclo interfaces package
             f'Policy gate: {action_topic("left")}, {action_topic("right")} -> '
             f'{GUARD_INPUT_TOPICS["left"]}, {GUARD_INPUT_TOPICS["right"]}. '
             'A trial starts with the first policy target after a pause.')
+        if self.gate.arm_cutoff_hz is not None:
+            self.log.info(f'Arm low-pass filter enabled: arm_cutoff_hz={self.gate.arm_cutoff_hz:g} Hz (grippers untouched).')
 
     @staticmethod
     def now() -> float:
@@ -1117,6 +1173,7 @@ class GateNode:  # pragma: no cover - needs ROS and the Cyclo interfaces package
             'blocked': self.blocked_reason,
             'trial': self.trial,
             'pose_hold_off': self.now() < self.pose_until,
+            'arm_cutoff_hz': self.gate.arm_cutoff_hz,
         }
         state.update(trial_summary(self.record or self.last_record, self.last_reject))
         self.state_pub.publish(self.String(data=json.dumps(state, ensure_ascii=False)))
@@ -1130,12 +1187,20 @@ def main(argv: Sequence[str] | None = None) -> int:  # pragma: no cover - needs 
     parser = argparse.ArgumentParser(description='OMX dual-arm policy gate (SPEC-300 4.4).')
     parser.add_argument('--config', default=DEFAULT_CONFIG, help='configs/dual_arm.yaml')
     parser.add_argument('--record', default=None, help='file the trial records are appended to (JSON lines)')
+    parser.add_argument('--smooth-hz', type=float, default=None,
+                        help='optional arm joint low-pass cutoff (Hz); overrides config smooth.arm_cutoff_hz')
     args = parser.parse_args(args_in)
     try:
         config = load_config(args.config)
     except ValueError as error:
         print(error, file=sys.stderr)
         return 2
+    arm_cutoff_hz = (config.get('smooth') or {}).get('arm_cutoff_hz')
+    if args.smooth_hz is not None:
+        if not math.isfinite(args.smooth_hz) or args.smooth_hz < 0.0:
+            print('--smooth-hz 값은 0 이상이어야 합니다.', file=sys.stderr)
+            return 2
+        arm_cutoff_hz = args.smooth_hz if args.smooth_hz > 0.0 else None
     try:
         from interfaces.srv import InferenceCommand  # noqa: F401
     except ImportError:
@@ -1144,7 +1209,7 @@ def main(argv: Sequence[str] | None = None) -> int:  # pragma: no cover - needs 
         return 1
     rclpy.init(args=sys.argv if argv is None else None)
     node = rclpy.create_node('policy_gate')
-    GateNode(node, config, args.record)
+    GateNode(node, config, args.record, arm_cutoff_hz=arm_cutoff_hz)
     try:
         rclpy.spin(node)
     except (KeyboardInterrupt, ExternalShutdownException):

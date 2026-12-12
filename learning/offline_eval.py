@@ -24,6 +24,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from omx_lerobot import ACTION_KEY, DUAL_JOINTS, IMAGE_KEYS, STATE_KEY, cyclo_image_key  # noqa: E402
+from smooth_actions import motion_metrics  # noqa: E402
 
 
 def held_out_episodes(model_dir: str, total: int) -> list[int]:
@@ -44,6 +45,19 @@ def summarize(errors: np.ndarray) -> dict[str, float]:
         v = float(errors[:, i].mean())
         out[name] = v if 'gripper' in name else math.degrees(v)
     return out
+
+
+def smoothness_comparison(
+    preds: np.ndarray,
+    demos: np.ndarray,
+    episodes: np.ndarray,
+    fps: float,
+) -> dict[str, dict[str, float]]:
+    """예측 행동과 시연 행동의 팔 관절 가속도·저크 지표를 나란히 계산한다."""
+    return {
+        'pred': motion_metrics(preds, episodes, fps),
+        'demo': motion_metrics(demos, episodes, fps),
+    }
 
 
 def main(argv=None) -> int:
@@ -75,7 +89,7 @@ def main(argv=None) -> int:
     ds = LeRobotDataset('local/omx_dual', root=a.dataset, episodes=episodes)
     print(f'정책 {cfg.type}, 평가 에피소드 {episodes}, {len(ds)}프레임')
 
-    all_err, latencies, per_ep, preds, base_err = [], [], {}, [], []
+    all_err, latencies, per_ep, preds, base_err, demo_acts, ep_ids = [], [], {}, [], [], [], []
     current = None
     ep_err: list[np.ndarray] = []
     for idx in range(len(ds)):
@@ -101,9 +115,12 @@ def main(argv=None) -> int:
             torch.cuda.synchronize()
         latencies.append(time.perf_counter() - t0)
         pred = action.squeeze(0).float().cpu().numpy()
+        demo_act = item[ACTION_KEY].numpy()
         preds.append(pred)
-        err = np.abs(pred - item[ACTION_KEY].numpy())
-        base_err.append(np.abs(item[STATE_KEY].numpy() - item[ACTION_KEY].numpy()))
+        demo_acts.append(demo_act)
+        ep_ids.append(ep)
+        err = np.abs(pred - demo_act)
+        base_err.append(np.abs(item[STATE_KEY].numpy() - demo_act))
         all_err.append(err)
         ep_err.append(err[[0, 1, 2, 3, 4, 6, 7, 8, 9, 10]].mean())
     if ep_err:
@@ -116,12 +133,17 @@ def main(argv=None) -> int:
     chunk_calls = lat[lat > 3 * np.median(lat)] if len(lat) > 10 else lat
     arm_idx = [i for i, n in enumerate(DUAL_JOINTS) if 'gripper' not in n]
     baseline = float(np.degrees(np.stack(base_err)[:, arm_idx].mean()))
+    pred_arr = np.stack(preds)
+    demo_arr = np.stack(demo_acts)
+    ep_arr = np.array(ep_ids)
+    smooth = smoothness_comparison(pred_arr, demo_arr, ep_arr, float(meta.fps))
     result = {
         'policy': cfg.type, 'episodes': episodes, 'frames': int(len(errors)),
         'arm_joint_mae_deg': float(np.mean(arm)),
         'baseline_hold_state_arm_mae_deg': baseline,
         'gripper_mae': float(np.mean([joints['left_gripper_joint_1'], joints['right_gripper_joint_1']])),
         'per_joint': joints, 'per_episode_arm_mae_deg': per_ep,
+        'smoothness': smooth,
         'latency_ms': {'median_step': float(np.median(lat)), 'max': float(lat.max()),
                        'chunk_inference_mean': float(chunk_calls.mean()) if len(chunk_calls) else None},
     }
@@ -131,10 +153,15 @@ def main(argv=None) -> int:
     for name, v in joints.items():
         print(f'  {name:24s} {v:7.3f}{"" if "gripper" in name else "°"}')
     print('에피소드별 팔 관절 오차(°): ' + ', '.join(f'{e}: {v:.2f}' for e, v in per_ep.items()))
+    sp, sd = smooth['pred'], smooth['demo']
+    print(f'팔 가속도 |acc| (rad/s^2): 예측 평균 {sp["acc_mean_rad_s2"]:.3f} (p95 {sp["acc_p95_rad_s2"]:.3f}, '
+          f'최대 {sp["acc_max_rad_s2"]:.3f}) / 시연 평균 {sd["acc_mean_rad_s2"]:.3f} '
+          f'(p95 {sd["acc_p95_rad_s2"]:.3f}, 최대 {sd["acc_max_rad_s2"]:.3f})')
+    print(f'팔 저크 |jerk| (rad/s^3): 예측 평균 {sp["jerk_mean_rad_s3"]:.2f} / 시연 평균 {sd["jerk_mean_rad_s3"]:.2f}')
     print(f'추론 지연: 보통 {result["latency_ms"]["median_step"]:.1f} ms, 최대 {result["latency_ms"]["max"]:.1f} ms '
           f'(chunk를 새로 계산하는 호출 평균 {result["latency_ms"]["chunk_inference_mean"] or 0:.1f} ms)')
     if a.save_pred:
-        np.save(a.save_pred, np.stack(preds))
+        np.save(a.save_pred, pred_arr)
     if a.json:
         with open(a.json, 'w', encoding='utf-8') as f:
             json.dump(result, f, ensure_ascii=False, indent=2)

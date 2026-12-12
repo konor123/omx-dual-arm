@@ -49,11 +49,12 @@ learning/.venv/bin/python learning/make_synthetic_dataset.py --root <저장소 �
 리더 시연의 행동은 리더가 보낸 목표라서, 팔로워가 갈 수 없는 값(쉬는 자세의 2번 관절, 수건을 쥔 그리퍼)이 들어 있다. 이 값을 그대로 배운 정책의 목표는 정책 명령 관문에서 거부된다. 학습 전에 행동을 고친 데이터셋을 만든다.
 
 ```bash
-learning/.venv/bin/python learning/clip_actions.py --dataset <데이터셋> --out <새 폴더> --limits configs/dual_arm.yaml
-learning/.venv/bin/python learning/fix_spread.py   --dataset <데이터셋> --out <새 폴더> --limits configs/dual_arm.yaml
+learning/.venv/bin/python learning/clip_actions.py   --dataset <데이터셋> --out <새 폴더> --limits configs/dual_arm.yaml
+learning/.venv/bin/python learning/fix_spread.py     --dataset <데이터셋> --out <새 폴더> --limits configs/dual_arm.yaml
+learning/.venv/bin/python learning/smooth_actions.py --dataset <데이터셋> --out <새 폴더> --limits configs/dual_arm.yaml
 ```
 
-`clip_actions.py`는 행동을 관문 `limits` 안쪽으로 자른다. `fix_spread.py`는 여기에 더해, 처음으로 두 손이 함께 쥔 구간에서 손끝 간격이 벌어지지 않게 두 팔의 1번 관절을 고친다. 과정과 결과는 `docs/towel-half-twice-real-2026-12-07.md`에 있다.
+`clip_actions.py`는 행동을 관문 `limits` 안쪽으로 자른다. `fix_spread.py`는 여기에 더해, 처음으로 두 손이 함께 쥔 구간에서 손끝 간격이 벌어지지 않게 두 팔의 1번 관절을 고친다. 과정과 결과는 `docs/towel-half-twice-real-2026-12-07.md`에 있다. `smooth_actions.py`는 zero-phase 2차 Butterworth(`--method butter`, 기본 2.5 Hz) 또는 Savitzky-Golay(`--method savgol`)로 팔 관절(1–5번) 행동의 가속도·저크 노이즈만 줄이고, 그리퍼 행동과 관측(`observation.state`)은 그대로 둔다.
 
 ## 2. 학습
 
@@ -75,7 +76,7 @@ learning/.venv/bin/python learning/train.py smolvla --dataset <데이터셋> --o
 learning/.venv/bin/python learning/offline_eval.py --model <모델 폴더>/checkpoints/last/pretrained_model --dataset <데이터셋> --seed 0
 ```
 
-학습에 쓰지 않은 에피소드를 Cyclo와 같은 경로(저장된 전처리 → `select_action` → 후처리)로 돌려, 관절별 평균 오차(°), 그리퍼 오차, 행동 묶음 계산 시간을 보인다. 관절 순서·정규화·카메라 이름이 틀리면 여기서 드러난다. 열린 고리 오차라 성공률을 대신하지 않는다.
+학습에 쓰지 않은 에피소드를 Cyclo와 같은 경로(저장된 전처리 → `select_action` → 후처리)로 돌려, 관절별 평균 오차(°), 그리퍼 오차, 행동 묶음 계산 시간과 함께 예측 대 시연의 팔 관절 가속도(`|acc|`)·저크(`|jerk|`) 평활화 지표를 보인다. 관절 순서·정규화·카메라 이름이 틀리면 여기서 드러난다. 열린 고리 오차라 성공률을 대신하지 않는다.
 
 현재 관절 상태를 그대로 행동으로 내는 기준선을 함께 보인다. 시험용 데이터(행동이 상태보다 3프레임 앞섬)에서는 ACT 2.52°, SmolVLA 2.42°, 기준선 2.25°였다. 즉 이 평가는 코드 경로가 맞는지를 보일 뿐 정책이 잘 배웠는지를 보이지 않는다. 정책의 품질은 실제 시연과 실제 팔 평가(`PLAN.md` 3단계 9번)로 판단한다.
 
@@ -112,9 +113,9 @@ Cyclo는 모델의 카메라 키가 모두 로봇 카메라(`top`, `side`)와 �
 | `make_towel300_dataset.py` | 300 × 300 mm 수건 시험용 데이터셋(당기기, 반 접기, 3단 접기). 관절 풀이는 `real_towel.py`도 쓴다 |
 | `real_towel.py` | 실제 팔: 위 카메라 보정, 수건 찾기, 스크립트 접기와 녹화, 잡기 시험, 충돌 방지 없이 자세 이동 |
 | `real_dataset.py` | `real_towel.py --record` 에피소드를 LeRobot v3.0으로(카메라 원본 크기) |
-| `clip_actions.py`, `fix_spread.py` | 리더 시연의 행동을 관문 범위로 자르기, 쥔 동안 손끝 간격 고치기 |
+| `clip_actions.py`, `fix_spread.py`, `smooth_actions.py` | 리더 시연의 행동을 관문 범위로 자르기, 쥔 동안 손끝 간격 고치기, 팔 관절 행동 평활화 |
 | `sim_package.py` | 시뮬레이션용 기록: 배치, 팔 모델, 카메라 보정, 에피소드별 수건 자리, 명령 추종 |
 | `train.py` | 데이터셋 검사 + `lerobot-train` |
 | `offline_eval.py` | 학습에 쓰지 않은 에피소드로 열린 고리 평가 |
 | `export_cyclo.py` | Cyclo 추론용 체크포인트 내보내기 |
-| `test/test_learning.py`, `test/test_real_towel.py` | 단위 시험 (`python3 -m unittest learning/test/test_learning.py learning/test/test_real_towel.py`) |
+| `test/test_learning.py`, `test/test_real_towel.py`, `test/test_smooth_actions.py` | 단위 시험 (`python3 -m unittest discover -s learning/test`) |

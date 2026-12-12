@@ -103,30 +103,123 @@ def squeeze(qL: np.ndarray, qR: np.ndarray, target: float) -> tuple[float, float
     return -s / rl, s / rr
 
 
-def fix_episode(acts: np.ndarray, states: np.ndarray) -> tuple[np.ndarray, dict]:
+def _boost_left_open(acts: np.ndarray, iL: int, min_open_rad: float) -> bool:
+    """쥐기 직전 열린 펄스만 min_open_rad까지 비례 증폭한다. 닫힘·쥐기 프레임(<= 0)은 건드리지 않는다."""
+    low = max(0, iL - 35)
+    t_end = None
+    for t in range(iL - 1, low - 1, -1):
+        if acts[t, 5] > OPEN_ABOVE:
+            t_end = t
+            break
+    if t_end is None:
+        return False
+    t_start = t_end
+    while t_start > low and acts[t_start - 1, 5] > OPEN_ABOVE:
+        t_start -= 1
+    seg = acts[t_start:t_end + 1, 5]
+    peak = float(seg.max())
+    if not (0.05 < peak < min_open_rad):
+        return False
+    scale = min_open_rad / peak
+    if t_start == 0 and acts[0, 5] > 0.05:
+        n_seg = t_end - t_start + 1
+        ramp_n = min(5, n_seg)
+        mult = np.full(n_seg, scale, dtype=np.float64)
+        for idx in range(ramp_n):
+            u = idx / (ramp_n - 1) if ramp_n > 1 else 0.0
+            mult[idx] = 1.0 + (scale - 1.0) * u
+        acts[t_start:t_end + 1, 5] = seg * mult
+    else:
+        acts[t_start:t_end + 1, 5] = seg * scale
+    return True
+
+
+def _left_outward_curve(n: int, iL: int, seg_end: int | None, outward_rad: float) -> np.ndarray:
+    """왼손 첫 쥐기 iL 전후로 1번 관절을 바깥쪽(+rad, -X)으로 부드럽게 돌렸다가 0으로 복귀하는 곡선."""
+    curve = np.zeros(n, dtype=np.float64)
+    if outward_rad <= 0.0 or n <= 1:
+        return curve
+    r0 = max(0, iL - 25)
+    r1 = min(n - 1, max(r0 + 1, iL - 5))
+    for t in range(r0, r1 + 1):
+        u = (t - r0) / max(1, r1 - r0)
+        curve[t] = outward_rad * 0.5 * (1.0 - math.cos(math.pi * u))
+    raw_hold_end = min(seg_end, iL + 30) if seg_end is not None else (iL + 15)
+    hold_end = min(n - 2, max(r1, raw_hold_end)) if n > r1 + 1 else r1
+    curve[r1:hold_end + 1] = outward_rad
+    ret_end = min(n - 1, hold_end + 15)
+    for t in range(hold_end, ret_end + 1):
+        u = (t - hold_end) / max(1, ret_end - hold_end)
+        curve[t] = outward_rad * 0.5 * (1.0 + math.cos(math.pi * u))
+    return curve
+
+
+def fix_episode(
+    acts: np.ndarray,
+    states: np.ndarray,
+    *,
+    max_dq: float = MAX_DQ,
+    max_z: float | None = None,
+    max_seg_frames: int | None = None,
+    left_min_open_rad: float | None = None,
+    left_outward_rad: float = 0.0,
+) -> tuple[np.ndarray, dict]:
     acts = acts.astype(np.float64).copy()
     L, R = tips(acts)
     dq = np.zeros((len(acts), 2))
     worst = 0.0
     segs = [sg for sg in segments(acts, L, R) if sg[1] - sg[0] >= MIN_FRAMES][:1]   # 첫 번째 두 손 쥐기(반 접기 1)만
+    seg_end = None
     for a, b in segs:
+        if max_seg_frames is not None:
+            b = min(b, a + max_seg_frames)
+        if b <= a:
+            continue
         d0 = float(np.hypot(*(R[a] - L[a])[:2]))
+        end = b
         for i in range(a, b):
+            if max_z is not None and max(float(L[i, 2]), float(R[i, 2])) > max_z:
+                end = i
+                break
             d = float(np.hypot(*(R[i] - L[i])[:2]))
             if d > d0 + SLACK:
-                dq[i] = np.clip(squeeze(acts[i, 0:6], acts[i, 6:12], d0), -MAX_DQ, MAX_DQ)
+                dq[i] = np.clip(squeeze(acts[i, 0:6], acts[i, 6:12], d0), -max_dq, max_dq)
                 worst = max(worst, d - d0)
-        last = dq[b - 1].copy()
-        for k in range(1, TAPER + 1):
-            if b - 1 + k >= len(acts):
-                break
-            if np.any(dq[b - 1 + k]):
-                break
-            dq[b - 1 + k] = last * (1 - k / TAPER)
-    acts[:, 0] += dq[:, 0]
+        seg_end = end
+        if end > a:
+            last = dq[end - 1].copy()
+            for k in range(1, TAPER + 1):
+                if end - 1 + k >= len(acts):
+                    break
+                if np.any(dq[end - 1 + k]):
+                    break
+                dq[end - 1 + k] = last * (1 - k / TAPER)
+
+    hl = holding(acts[:, 5], L[:, 1] > FRONT_Y)
+    left_open_boosted = False
+    outward = np.zeros(len(acts), dtype=np.float64)
+    if hl.any():
+        iL = int(np.argmax(hl))
+        if left_min_open_rad is not None:
+            left_open_boosted = _boost_left_open(acts, iL, left_min_open_rad)
+        if left_outward_rad > 0.0:
+            outward = _left_outward_curve(len(acts), iL, seg_end, left_outward_rad)
+
+    acts[:, 0] += dq[:, 0] + outward
     acts[:, 6] += dq[:, 1]
     return acts, {'segments': len(segs), 'frames': int(np.any(dq != 0, axis=1).sum()),
-                  'max_spread_mm': worst, 'max_dq1_deg': float(np.degrees(np.abs(dq).max())) if len(dq) else 0.0}
+                  'max_spread_mm': worst, 'max_dq1_deg': float(np.degrees(np.abs(dq).max())) if len(dq) else 0.0,
+                  'left_open_boosted': left_open_boosted,
+                  'left_outward_deg': float(math.degrees(outward.max())) if len(outward) else 0.0}
+
+
+def _load_episodes_meta(path: str) -> dict[int, tuple[float, float]]:
+    import csv
+    out = {}
+    with open(path, encoding='utf-8', newline='') as f:
+        for row in csv.DictReader(f):
+            out[int(row['episode'])] = (float(row['init_cx_mm']), float(row['init_width_mm']))
+    return out
 
 
 def main(argv=None) -> int:
@@ -138,6 +231,14 @@ def main(argv=None) -> int:
     ap.add_argument('--out', required=True)
     ap.add_argument('--limits', required=True)
     ap.add_argument('--margin', type=float, default=0.01)
+    ap.add_argument('--max-dq', type=float, default=MAX_DQ)
+    ap.add_argument('--max-z', type=float, default=None)
+    ap.add_argument('--max-seg-frames', type=int, default=None)
+    ap.add_argument('--episodes-csv', default=None)
+    ap.add_argument('--left-max-inset-mm', type=float, default=None)
+    ap.add_argument('--left-max-outward-deg', type=float, default=3.0)
+    ap.add_argument('--left-min-open-deg', type=float, default=None)
+    ap.add_argument('--skip-episodes', type=int, nargs='*', default=[])
     ap.add_argument('--overwrite', action='store_true')
     a = ap.parse_args(argv)
     if os.path.exists(a.out):
@@ -146,6 +247,9 @@ def main(argv=None) -> int:
         shutil.rmtree(a.out)
     shutil.copytree(a.dataset, a.out)
     lo, hi = bounds(yaml.safe_load(open(a.limits))['limits'], a.margin)
+    ep_meta = _load_episodes_meta(a.episodes_csv) if a.episodes_csv else {}
+    skip_set = set(a.skip_episodes)
+    min_open_rad = math.radians(a.left_min_open_deg) if a.left_min_open_deg is not None else None
 
     all_acts, fixed, total, clipped = [], 0, 0, 0
     for f in sorted(glob.glob(os.path.join(a.out, 'data', '*', '*.parquet'))):
@@ -156,11 +260,37 @@ def main(argv=None) -> int:
         out = acts.copy()
         for e in np.unique(eps):
             m = eps == e
-            new, info = fix_episode(acts[m], states[m])
+            ep_idx = int(e)
+            ep_acts = acts[m]
+            ep_states = states[m]
+            ep_min_open = None if ep_idx in skip_set else min_open_rad
+            outward_rad = 0.0
+            if ep_idx not in skip_set and a.left_max_inset_mm is not None and ep_idx in ep_meta:
+                L_ep, _ = tips(ep_acts)
+                hl = holding(ep_acts[:, 5], L_ep[:, 1] > FRONT_Y)
+                if hl.any():
+                    iL = int(np.argmax(hl))
+                    cx, w = ep_meta[ep_idx]
+                    left_edge = cx - w / 2.0
+                    inset = float(L_ep[iL, 0]) - left_edge
+                    if inset > a.left_max_inset_mm:
+                        shift_mm = min(inset - a.left_max_inset_mm, 15.0)
+                        rl = math.hypot(float(L_ep[iL, 0]) - rt.BASE_X['left'], float(L_ep[iL, 1]))
+                        if rl > 1e-6:
+                            outward_rad = min(shift_mm / rl, math.radians(a.left_max_outward_deg))
+            new, info = fix_episode(
+                ep_acts,
+                ep_states,
+                max_dq=a.max_dq,
+                max_z=a.max_z,
+                max_seg_frames=a.max_seg_frames,
+                left_min_open_rad=ep_min_open,
+                left_outward_rad=outward_rad,
+            )
             out[m] = new
             fixed += info['frames']
             print(f'에피소드 {e}: 쥔 구간 {info["segments"]}, 고친 프레임 {info["frames"]}, 벌어짐 최대 {info["max_spread_mm"]:.0f} mm, '
-                  f'1번 관절 보정 최대 {info["max_dq1_deg"]:.1f}°', flush=True)
+                  f'1번 관절 보정 최대 {info["max_dq1_deg"]:.1f}°, 왼손 열림증폭 {int(info["left_open_boosted"])}, 왼손 바깥 {info["left_outward_deg"]:.2f}°', flush=True)
         c = np.clip(out, lo, hi)
         clipped += int(np.any(c != out, axis=1).sum())
         total += len(c)
