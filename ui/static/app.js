@@ -821,12 +821,15 @@ function renderInferLive(inf) {
   const rows = [];
   if (cur && running) {
     rows.push(['경과', `${fmtClock(cur.elapsed_s)}${cur.mode === 'robot' ? ' · 실제 팔' : ' · 3D 시뮬'}`]);
-    rows.push(['자동 정지', cur.limit_s ? `${fmtClock(cur.remaining_s)} 뒤 (${cur.limit_s}초)` : '없음 · 정지를 눌러 멈춥니다']);
+    const retNote = cur.auto_return ? ` · ${esc(cur.return_pose || 'start')} 복귀` : '';
+    rows.push(['자동 정지', cur.limit_s ? `${fmtClock(cur.remaining_s)} 뒤 (${cur.limit_s}초)${retNote}` : '없음 · 정지를 눌러 멈춥니다']);
   }
   const last = iv.last_auto;
   if (last && last.ago_s < 600) {
     if (last.kind === 'completed') {
       rows.push(['완료 복귀', `${fmtClock(last.ago_s)} 전 · ${esc(last.message || (last.success ? '완료 뒤 복귀' : '정지'))}`, !last.success]);
+    } else if (last.kind === 'timeout' && last.pose) {
+      rows.push(['타임아웃 복귀', `${fmtClock(last.ago_s)} 전 · ${esc(last.message || (last.success ? '시간 초과 뒤 복귀' : '정지'))}`, !last.success]);
     } else {
       rows.push(['자동 정지', last.success ? `${fmtClock(last.ago_s)} 전에 시간이 다 돼 멈췄습니다` : `<span class="bad">멈추지 못함: ${esc(last.message)}</span>`, !last.success]);
     }
@@ -909,14 +912,17 @@ function renderInfer() {
   $('#inf-sync-hint').textContent = dual ? 'omx_dual 은 Slow Start 대신, 시작 전에 자세 start 로 두 팔을 옮깁니다(충돌 방지를 켜야 합니다).' : '';
   const robotMode = ($('input[name="inf-mode"]:checked') || {}).value === 'robot';
   const calibReady = !!(S.info && S.info.calib_ready);
-  const autoOK = dual && robotMode && calibReady;
+  const limitS = $('#inf-limit').disabled ? 0 : Math.max(0, Number($('#inf-limit').value) || 0);
+  const autoOK = dual && robotMode && (calibReady || limitS > 0);
   const autoEl = $('#inf-autoreturn');
   autoEl.disabled = !autoOK;
   autoEl.checked = autoOK ? (I.autoReturnUser === null ? true : I.autoReturnUser) : false;
   $('#inf-autoreturn-hint').textContent = !dual ? '두 세트(omx_dual)에서 씁니다.'
     : !robotMode ? '실제 팔 추론을 고르면 쓸 수 있습니다.'
-      : calibReady ? '위 카메라로 두 번 접기를 확인하면 추론을 멈추고 start 자세로 복귀합니다.'
-        : '위 카메라 보정 파일(calib.json) 또는 OpenCV가 없어 쓸 수 없습니다.';
+      : (calibReady && limitS > 0) ? '위 카메라로 두 번 접기를 확인하거나 자동 정지 시간이 끝나면(성공·실패 무관) 추론을 멈추고 start 자세로 복귀합니다.'
+        : calibReady ? '위 카메라로 두 번 접기를 확인하면 추론을 멈추고 start 자세로 복귀합니다(타임아웃 시 복귀를 쓰려면 자동 정지 시간(초)을 넣으세요).'
+          : limitS > 0 ? '위 카메라 완료 인식은 비활성입니다. 자동 정지 시간이 끝나면(성공·실패 무관) 추론을 멈추고 start 자세로 복귀합니다.'
+            : '위 카메라 보정 파일(calib.json)·OpenCV가 없고 자동 정지 시간도 0초여서 쓸 수 없습니다.';
   const running = inf && [1, 2, 4].includes(inf.inference_phase);
   const blocking = checks.filter(([, cls]) => cls === 'bad');
   $('#inf-start').disabled = !on || running || I.busy || !!blocking.length || !sel;
@@ -961,8 +967,13 @@ async function infStart(action = 'start') {
       const sel = modelOptions().find((m) => m.value === body.model);
       let html = `<p>모델 <b>${esc(sel ? sel.label : body.model)}</b> 의 목표가 실제 팔로 갑니다. 새 모델은 3D 시뮬레이션으로 먼저 확인합니다.</p>`;
       if (sel && sel.group === 'checkpoint') html += '<p class="warn">내보내기 전 체크포인트입니다.</p>';
+      const calibReady = !!(S.info && S.info.calib_ready);
       html += body.limit_s ? `<p>${body.limit_s}초 뒤 조작판 서버가 추론을 멈춥니다(창을 닫아도).</p>` : '<p class="warn">자동 정지가 없습니다. 정지를 눌러야 멈춥니다.</p>';
-      if (body.auto_return) html += '<p>위 카메라로 두 번 접기가 확인되면 추론을 멈추고 start 자세로 복귀합니다.</p>';
+      if (body.auto_return) {
+        if (body.limit_s && calibReady) html += '<p>위 카메라로 두 번 접기가 확인되거나 시간이 끝나면(성공·실패 무관) 추론을 멈추고 start 자세로 복귀합니다.</p>';
+        else if (body.limit_s) html += '<p>자동 정지 시간이 끝나면(성공·실패 무관) 추론을 멈추고 start 자세로 복귀합니다.</p>';
+        else html += '<p>위 카메라로 두 번 접기가 확인되면 추론을 멈추고 start 자세로 복귀합니다.</p>';
+      }
       if (multi) html += `<p>정책 명령 관문(configs/dual_arm.yaml)의 관절 범위와 이동량 제한을 거쳐 갑니다. ${st.gate ? '' : '<span class="warn">관문이 꺼져 있어 목표가 팔에 닿지 않습니다.</span>'}</p>`;
       if (multi && !st.guard) html += '<p class="warn">충돌 방지가 꺼져 있습니다. 두 팔이 부딪혀도 막지 않습니다.</p>';
       html += '<p>손을 "모두 끄기"와 12 V 플러그 가까이에 두세요.</p>';
@@ -1380,6 +1391,7 @@ async function init() {
   $('#inf-model').addEventListener('change', () => { $('#inf-policy').dataset.key = ''; renderInfer(); });
   $$('input[name="inf-mode"]').forEach((r) => r.addEventListener('change', renderInfer));
   $('#inf-autoreturn').addEventListener('change', (e) => { I.autoReturnUser = e.target.checked; });
+  ['input', 'change'].forEach((ev) => $('#inf-limit').addEventListener(ev, renderInfer));
   const canvas = $('#loss-canvas');
   canvas.addEventListener('mousemove', lossHover);
   canvas.addEventListener('mouseleave', () => drawLoss(lossPoints));

@@ -374,6 +374,119 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(view['last_auto']['kind'], 'completed')
         self.assertTrue(view['last_auto']['returned'])
 
+    def test_inference_timeout_triggers_return_even_when_unfolded(self):
+        inf = self._auto_return_inf()
+        returned = []
+        inf.trigger_return = lambda pose: (returned.append(pose) or True, f'{pose} 복귀 시작')
+        ck = self.checkpoint('auto_ret_timeout')
+        body = {'op': 'infer', 'action': 'start', 'model': ck, 'policy_id': 'lerobot:act',
+                'mode': 'robot', 'limit_s': 0.15, 'auto_return': True, 'min_elapsed_s': 10.0, 'hold_s': 0.2}
+        self.assertTrue(inf.run(body)['success'])
+        deadline = time.monotonic() + 2.0
+        while time.monotonic() < deadline and inf.view()['current'] is not None:
+            time.sleep(0.02)
+        view = inf.view()
+        self.assertIsNone(view['current'])
+        self.assertEqual(returned, ['start'])
+        self.assertEqual(self.calls, [['START_INFERENCE'], ['STOP_INFERENCE']])
+        self.assertEqual(view['last_auto']['kind'], 'timeout')
+        self.assertTrue(view['last_auto']['returned'])
+        self.assertTrue(view['last_auto']['success'])
+        self.assertFalse(view['completion']['active'])
+
+    def test_inference_timeout_returns_without_calib_when_limit_positive(self):
+        inf = self.inference()
+        inf.poll_interval_s = 0.02
+        inf.gate_wait_s = 0.5
+        inf.calib_path = ''
+        inf.fetch_live_state = lambda: {'topics': {'gate': {'data': {'active': False, 'stopping': False, 'blocked': None}}}}
+        orig_find = self.s.fold_watch.find_calib_file
+        self.addCleanup(setattr, self.s.fold_watch, 'find_calib_file', orig_find)
+        self.s.fold_watch.find_calib_file = lambda **kw: None
+        returned = []
+        inf.trigger_return = lambda pose: (returned.append(pose) or True, 'ok')
+        ck = self.checkpoint('auto_ret_nocalib')
+        with self.assertRaises(self.s.BadRequest):
+            inf.run({'op': 'infer', 'action': 'start', 'model': ck, 'policy_id': 'lerobot:act',
+                     'mode': 'robot', 'limit_s': 0, 'auto_return': True})
+        body = {'op': 'infer', 'action': 'start', 'model': ck, 'policy_id': 'lerobot:act',
+                'mode': 'robot', 'limit_s': 0.15, 'auto_return': True}
+        self.assertTrue(inf.run(body)['success'])
+        deadline = time.monotonic() + 2.0
+        while time.monotonic() < deadline and inf.view()['current'] is not None:
+            time.sleep(0.02)
+        view = inf.view()
+        self.assertIsNone(view['current'])
+        self.assertFalse(view['completion']['active'])
+        self.assertEqual(returned, ['start'])
+        self.assertEqual(self.calls, [['START_INFERENCE'], ['STOP_INFERENCE']])
+        self.assertEqual(view['last_auto']['kind'], 'timeout')
+        self.assertTrue(view['last_auto']['returned'])
+
+    def test_inference_timeout_skips_return_when_gate_blocked_or_stop_fails(self):
+        inf = self._auto_return_inf(gate_blocked='motor alarm')
+        returned = []
+        inf.trigger_return = lambda pose: (returned.append(pose) or True, 'ok')
+        ck1 = self.checkpoint('auto_ret_to_blk')
+        body = {'op': 'infer', 'action': 'start', 'model': ck1, 'policy_id': 'lerobot:act',
+                'mode': 'robot', 'limit_s': 0.15, 'auto_return': True, 'min_elapsed_s': 10.0, 'hold_s': 0.2}
+        self.assertTrue(inf.run(body)['success'])
+        deadline = time.monotonic() + 2.0
+        while time.monotonic() < deadline and inf.view()['current'] is not None:
+            time.sleep(0.02)
+        view = inf.view()
+        self.assertEqual(returned, [])
+        self.assertEqual(self.calls, [['START_INFERENCE'], ['STOP_INFERENCE']])
+        self.assertEqual(view['last_auto']['kind'], 'timeout')
+        self.assertFalse(view['last_auto']['returned'])
+        self.assertIn('막혀', view['last_auto']['message'])
+
+        inf2 = self._auto_return_inf()
+        returned2 = []
+        inf2.trigger_return = lambda pose: (returned2.append(pose) or True, 'ok')
+        def stop_fail_calls(calls):
+            self.calls.append([c['command'] for c in calls])
+            if calls and calls[0]['command'] == 'STOP_INFERENCE':
+                return {'success': False, 'message': 'agent err', 'results': []}
+            return {'success': True, 'message': '', 'results': []}
+        self.s.run_calls = stop_fail_calls
+        ck2 = self.checkpoint('auto_ret_to_stopfail')
+        body2 = dict(body, model=ck2)
+        self.assertTrue(inf2.run(body2)['success'])
+        deadline = time.monotonic() + 2.0
+        while time.monotonic() < deadline and inf2.view()['current'] is not None:
+            time.sleep(0.02)
+        view2 = inf2.view()
+        self.assertEqual(returned2, [])
+        self.assertEqual(self.calls, [['START_INFERENCE'], ['STOP_INFERENCE']])
+        self.assertEqual(view2['last_auto']['kind'], 'timeout')
+        self.assertFalse(view2['last_auto']['returned'])
+        self.assertFalse(view2['last_auto']['success'])
+        self.assertIn('정지 실패', view2['last_auto']['message'])
+
+    def test_inference_timeout_and_completion_do_not_double_return(self):
+        inf = self._auto_return_inf()
+        returned = []
+        def slow_return(pose):
+            returned.append(pose)
+            time.sleep(0.05)
+            return True, 'ok'
+        inf.trigger_return = slow_return
+        ck = self.checkpoint('auto_ret_race')
+        body = {'op': 'infer', 'action': 'start', 'model': ck, 'policy_id': 'lerobot:act',
+                'mode': 'robot', 'limit_s': 0.2, 'auto_return': True, 'min_elapsed_s': 0.0, 'hold_s': 0.2}
+        self.assertTrue(inf.run(body)['success'])
+        deadline = time.monotonic() + 2.0
+        while time.monotonic() < deadline and inf.view()['current'] is not None:
+            time.sleep(0.02)
+        time.sleep(0.15)
+        view = inf.view()
+        self.assertIsNone(view['current'])
+        self.assertEqual(returned, ['start'])
+        self.assertEqual(self.calls, [['START_INFERENCE'], ['STOP_INFERENCE']])
+        self.assertIn(view['last_auto']['kind'], ('completed', 'timeout'))
+        self.assertTrue(view['last_auto']['returned'])
+
     def test_inference_auto_return_skips_return_when_gate_blocked(self):
         inf = self._auto_return_inf(gate_blocked='unconfirmed stop')
         returned = []

@@ -1362,6 +1362,7 @@ class Inference:
         self.lock = threading.Lock()
         self.timer = None
         self.seq = 0
+        self._claimed_seq = 0
         self.current = None      # {'started', 'limit_s', 'mode', 'model'}
         self.last_auto = None    # {'at', 'success', 'message', ...} of the last auto stop or completion
         self.completion = None
@@ -1395,16 +1396,58 @@ class Inference:
 
     def trigger_return(self, pose_name: str):
         try:
-            job = JOBS.start(f'완료 뒤 {pose_name} 복귀', ['return-start', '--pose', pose_name, '-y'])
+            job = JOBS.start(f'자동 {pose_name} 복귀', ['return-start', '--pose', pose_name, '-y'])
             return True, f'{pose_name} 복귀를 시작했습니다 (작업 #{job.id}).'
         except Busy as exc:
             return False, str(exc)
 
-    def _parse_auto_return(self, body):
+    def _claim_stop(self, seq: int) -> bool:
+        with self.lock:
+            if seq != self.seq or self._claimed_seq == seq:
+                return False
+            self._claimed_seq = seq
+            if self.timer:
+                self.timer.cancel()
+                self.timer = None
+            return True
+
+    def _wait_gate_and_return(self, seq: int, pose: str):
+        gate_ok = False
+        ret_msg = ''
+        gate_deadline = time.monotonic() + self.gate_wait_s
+        while time.monotonic() < gate_deadline:
+            with self.lock:
+                if seq != self.seq:
+                    return False, '중단됨'
+            live_now = self.fetch_live_state()
+            gate = (((live_now or {}).get('topics') or {}).get('gate') or {}).get('data')
+            if isinstance(gate, dict):
+                if gate.get('blocked'):
+                    ret_msg = f'정책 관문이 막혀 있어 복귀하지 않았습니다: {gate["blocked"]}'
+                    break
+                if not gate.get('active') and not gate.get('stopping'):
+                    gate_ok = True
+                    break
+            elif not STATUS.get().get('gate'):
+                gate_ok = True
+                break
+            time.sleep(min(0.15, self.poll_interval_s))
+        else:
+            if not ret_msg:
+                ret_msg = '정책 관문이 대기 상태가 되지 않아 복귀하지 않았습니다.'
+
+        if not gate_ok:
+            return False, ret_msg
+        with self.lock:
+            if seq != self.seq:
+                return False, '중단됨'
+        return self.trigger_return(pose)
+
+    def _parse_auto_return(self, body, limit_s=0):
         if not body.get('auto_return'):
             return None
         if body.get('mode') != 'robot':
-            raise BadRequest('완료 인식 자동 복귀는 실제 팔 추론에서만 씁니다.')
+            raise BadRequest('자동 복귀는 실제 팔 추론에서만 씁니다.')
         pose = str(body.get('return_pose') or 'start')
         poses = panel_config()['poses']
         if not NAME.match(pose) or (poses and pose not in poses):
@@ -1417,20 +1460,33 @@ class Inference:
         if not 0.2 <= hold_s <= 30.0 or not 0.0 <= min_elapsed_s <= 120.0:
             raise BadRequest('완료 인식 유지 시간 또는 최소 경과 시간 범위를 확인하세요.')
         calib = self.calib_path or fold_watch.find_calib_file(repo=str(REPO))
+        H = None
+        vision_err = None
         if not calib or not os.path.isfile(calib):
-            raise BadRequest('위 카메라 보정 파일(calib.json)이 없어 완료 인식을 켤 수 없습니다.')
-        if self.analyze_fn is fold_watch.cloth_analysis and not has_cv2():
-            raise BadRequest('OpenCV(cv2)가 없어 완료 인식을 켤 수 없습니다.')
-        try:
-            H = self.load_h_fn(calib)
-        except (OSError, ValueError) as exc:
-            raise BadRequest(f'위 카메라 보정 파일을 읽지 못했습니다: {exc}') from None
-        return {'pose': pose, 'hold_s': hold_s, 'min_elapsed_s': min_elapsed_s, 'calib': calib, 'H': H}
+            vision_err = '위 카메라 보정 파일(calib.json)이 없어 완료 인식을 켤 수 없습니다.'
+        elif self.analyze_fn is fold_watch.cloth_analysis and not has_cv2():
+            vision_err = 'OpenCV(cv2)가 없어 완료 인식을 켤 수 없습니다.'
+        else:
+            try:
+                H = self.load_h_fn(calib)
+            except (OSError, ValueError) as exc:
+                vision_err = f'위 카메라 보정 파일을 읽지 못했습니다: {exc}'
+        if vision_err and not limit_s:
+            raise BadRequest(f'{vision_err} 자동 정지 시간(초)을 넣으면 타임아웃 시 복귀만 쓸 수 있습니다.')
+        return {
+            'pose': pose,
+            'hold_s': hold_s,
+            'min_elapsed_s': min_elapsed_s,
+            'calib': calib if not vision_err else None,
+            'H': H,
+            'watch': vision_err is None,
+            'vision_note': vision_err,
+        }
 
     def run(self, body):
         action = body.get('action')
         limit = self.limit(body) if action in ('start', 'resume') else 0
-        auto_cfg = self._parse_auto_return(body) if action in ('start', 'resume') else None
+        auto_cfg = self._parse_auto_return(body, limit_s=limit) if action in ('start', 'resume') else None
         calls = cyclo_calls(body)
         out = run_calls(calls)
         if action in ('stop', 'finish') and out['success']:
@@ -1441,23 +1497,39 @@ class Inference:
         return out
 
     def begin(self, limit, mode, model, auto_return=None):
+        watch = bool(auto_return and auto_return.get('watch', True))
+        return_pose = auto_return['pose'] if auto_return else None
         with self.lock:
             self.seq += 1
             seq = self.seq
+            self._claimed_seq = 0
             if self.timer:
                 self.timer.cancel()
             self.timer = None
-            self.current = {'started': time.time(), 'limit_s': limit, 'mode': mode, 'model': model}
+            self.current = {
+                'started': time.time(),
+                'limit_s': limit,
+                'mode': mode,
+                'model': model,
+                'auto_return': bool(auto_return),
+                'return_pose': return_pose,
+            }
             self.last_auto = None
-            self.completion = (
-                {'active': True, 'completed': False, 'pose': auto_return['pose'], 'reason': '초기 수건 확인 중'}
-                if auto_return else None
-            )
+            if auto_return and watch:
+                self.completion = {'active': True, 'completed': False, 'pose': return_pose, 'reason': '초기 수건 확인 중'}
+            elif auto_return:
+                self.completion = {
+                    'active': False, 'completed': False, 'pose': return_pose,
+                    'reason': '완료 인식 꺼짐 · 타임아웃 시 복귀',
+                    'vision_note': auto_return.get('vision_note'),
+                }
+            else:
+                self.completion = None
             if limit:
-                self.timer = threading.Timer(limit, self.auto_stop, args=(seq,))
+                self.timer = threading.Timer(limit, self.auto_stop, args=(seq, return_pose))
                 self.timer.daemon = True
                 self.timer.start()
-        if auto_return:
+        if watch:
             threading.Thread(target=self._watch_completion, args=(seq, auto_return), daemon=True).start()
 
     def clear(self):
@@ -1486,14 +1558,14 @@ class Inference:
         seen_running = False
         while time.monotonic() - t0 < self.initial_wait_s:
             with self.lock:
-                if seq != self.seq:
+                if seq != self.seq or self._claimed_seq == seq:
                     return
             r = self.running()
             if r is True:
                 seen_running = True
             elif r is False and (seen_running or time.monotonic() - t0 >= self.startup_grace_s):
                 with self.lock:
-                    if seq == self.seq:
+                    if seq == self.seq and self._claimed_seq != seq:
                         self.completion = {'active': False, 'completed': False, 'pose': cfg['pose'], 'reason': '추론이 종료됨'}
                 return
             bgr = self.fetch_top_bgr()
@@ -1506,7 +1578,7 @@ class Inference:
             time.sleep(min(0.2, self.poll_interval_s))
         if not init_ok:
             with self.lock:
-                if seq == self.seq:
+                if seq == self.seq and self._claimed_seq != seq:
                     self.completion = {
                         'active': False, 'completed': False, 'pose': cfg['pose'],
                         'error': '시작 시 위 카메라에서 수건을 찾지 못했습니다',
@@ -1516,14 +1588,14 @@ class Inference:
         done_status = None
         while True:
             with self.lock:
-                if seq != self.seq:
+                if seq != self.seq or self._claimed_seq == seq:
                     return
             r = self.running()
             if r is True:
                 seen_running = True
             elif r is False and (seen_running or time.monotonic() - t0 >= self.startup_grace_s):
                 with self.lock:
-                    if seq == self.seq:
+                    if seq == self.seq and self._claimed_seq != seq:
                         self.completion = dict(self.completion or {}, active=False, reason='추론이 종료됨')
                         self.current = None
                 return
@@ -1539,7 +1611,7 @@ class Inference:
                     left_q=l_q, right_q=r_q,
                 )
                 with self.lock:
-                    if seq != self.seq:
+                    if seq != self.seq or self._claimed_seq == seq:
                         return
                     self.completion = dict(st, active=not st['completed'], pose=cfg['pose'])
                 if st['completed']:
@@ -1547,43 +1619,19 @@ class Inference:
                     break
             time.sleep(self.poll_interval_s)
 
+        if not self._claim_stop(seq):
+            return
         out = run_calls(cyclo_calls({'op': 'infer', 'action': 'stop'}))
         ret_ok = False
         ret_msg = ''
         if not out.get('success'):
             ret_msg = f'추론 정지 실패({out.get("message", "")}). 팔을 움직이지 않았습니다.'
         else:
-            with self.lock:
-                if seq == self.seq and self.timer:
-                    self.timer.cancel()
-                    self.timer = None
-            gate_ok = False
-            gate_deadline = time.monotonic() + self.gate_wait_s
-            while time.monotonic() < gate_deadline:
-                live_now = self.fetch_live_state()
-                gate = (((live_now or {}).get('topics') or {}).get('gate') or {}).get('data')
-                if isinstance(gate, dict):
-                    if gate.get('blocked'):
-                        ret_msg = f'정책 관문이 막혀 있어 복귀하지 않았습니다: {gate["blocked"]}'
-                        break
-                    if not gate.get('active') and not gate.get('stopping'):
-                        gate_ok = True
-                        break
-                elif not STATUS.get().get('gate'):
-                    gate_ok = True
-                    break
-                time.sleep(min(0.15, self.poll_interval_s))
-            else:
-                if not ret_msg:
-                    ret_msg = '정책 관문이 대기 상태가 되지 않아 복귀하지 않았습니다.'
-
-            if gate_ok:
-                with self.lock:
-                    if seq != self.seq:
-                        return
-                ret_ok, ret_msg = self.trigger_return(cfg['pose'])
+            ret_ok, ret_msg = self._wait_gate_and_return(seq, cfg['pose'])
 
         with self.lock:
+            if seq != self.seq:
+                return
             self.last_auto = {
                 'at': time.time(),
                 'kind': 'completed',
@@ -1595,26 +1643,57 @@ class Inference:
             }
             if self.completion:
                 self.completion = dict(self.completion, active=False, returned=bool(ret_ok), message=ret_msg)
-            if seq == self.seq and out.get('success'):
+            if out.get('success'):
                 self.current = None
 
-    def auto_stop(self, seq):
+    def auto_stop(self, seq, return_pose=None):
         with self.lock:
-            if seq != self.seq:
+            if seq != self.seq or self._claimed_seq == seq:
                 return
             self.timer = None
         # Inference that already ended (gate stop, Cyclo screen, stop all) gets no STOP: it could pause
         # a run started elsewhere since.
         if self.running() is False:
             with self.lock:
-                if seq == self.seq:
+                if seq == self.seq and self._claimed_seq != seq:
                     self.current = None
             return
+        if not self._claim_stop(seq):
+            return
         out = run_calls(cyclo_calls({'op': 'infer', 'action': 'stop'}))
+        if not return_pose:
+            with self.lock:
+                if seq == self.seq:
+                    self.last_auto = {
+                        'at': time.time(),
+                        'kind': 'timeout',
+                        'success': out['success'],
+                        'message': out.get('message', ''),
+                    }
+                    self.current = None
+            return
+
+        ret_ok = False
+        ret_msg = ''
+        if not out.get('success'):
+            ret_msg = f'추론 정지 실패({out.get("message", "")}). 팔을 움직이지 않았습니다.'
+        else:
+            ret_ok, ret_msg = self._wait_gate_and_return(seq, return_pose)
         with self.lock:
-            self.last_auto = {'at': time.time(), 'success': out['success'], 'message': out.get('message', '')}
-            if seq == self.seq:
-                self.current = None
+            if seq != self.seq:
+                return
+            self.last_auto = {
+                'at': time.time(),
+                'kind': 'timeout',
+                'success': bool(out.get('success') and ret_ok),
+                'returned': bool(ret_ok),
+                'pose': return_pose,
+                'message': ret_msg,
+            }
+            if self.completion:
+                reason = self.completion.get('reason') if self.completion.get('error') else '시간 초과로 종료'
+                self.completion = dict(self.completion, active=False, returned=bool(ret_ok), reason=reason, message=ret_msg)
+            self.current = None
 
     def view(self):
         cur = self.current
