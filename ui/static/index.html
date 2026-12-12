@@ -81,6 +81,8 @@
             <label class="radio"><input type="radio" name="inf-mode" value="robot"> 실제 팔</label>
             <label class="check" id="inf-sync-line"><input type="checkbox" id="inf-sync"> Slow Start <input id="inf-sync-s" type="number" min="1" max="60" value="5" class="tiny"> 초</label>
             <p class="hint" id="inf-sync-hint"></p>
+            <label class="check" id="inf-autoreturn-line"><input type="checkbox" id="inf-autoreturn"> 완료 인식 시 자동 정지 · start 복귀</label>
+            <p class="hint" id="inf-autoreturn-hint"></p>
           </div>
           <div class="tools">
             <button class="btn primary" id="inf-start">▶ 시작</button>
@@ -135,6 +137,7 @@
       <div class="card" id="pose-card">
         <h3>자세 <span class="sub">configs/poses.yaml</span></h3>
         <div class="poses" id="poses"></div>
+        <div class="tools"><button class="btn" id="btn-return-start">start 복귀 (충돌 방지 꺼짐 포함)</button></div>
         <p class="hint" id="pose-hint"></p>
       </div>
 

@@ -33,6 +33,7 @@ usage() {
   joints [세트...] 팔이 꺼진 상태에서 네 팔의 관절 값과 공급 전압을 읽기만 해서 보여 준다
   monitor          모터 상태 기록을 지켜본다. 경보와 기록 끊김을 크게 알린다 (구동 중 터미널 앞에 띄워 둔다)
   pose <이름>      두 팔로워를 configs/poses.yaml 의 자세(start, end, wait)로 한 팔씩 옮긴다 (--no-leader --guard 로 켠 뒤)
+  return-start     두 팔로워를 간격이 넓은 순서로 한 팔씩 시작 자세로 되돌린다 (--no-leader 로 켠 뒤, 충돌 방지 꺼짐 포함)
   cameras          팔 없이 Zenoh와 카메라만 켠다 (카메라 위치 맞추기). 끌 때는 ./omx stop
   panel            브라우저 조작판을 연다: 켜기·끄기·자세, 실시간 카메라와 관절, 녹화·변환·학습·추론 (ui/README.md)
 
@@ -694,6 +695,63 @@ cmd_pose() {
     return "$rc"
 }
 
+cmd_return_start() {
+    local args=() arg env pose_name="start" dry_run=0 wait_gate=""
+    while [ "$#" -gt 0 ]; do
+        arg="$1"; shift
+        case "$arg" in
+            -y) ASSUME_YES=1 ;;
+            --dry-run) dry_run=1 ;;
+            --pose)
+                [ "$#" -gt 0 ] || die "--pose 뒤에 자세 이름이 필요합니다."
+                pose_name="$1"; shift ;;
+            --pose=*) pose_name="${arg#--pose=}" ;;
+            --wait-gate-s)
+                [ "$#" -gt 0 ] || die "--wait-gate-s 뒤에 초가 필요합니다."
+                wait_gate="$1"; shift ;;
+            --wait-gate-s=*) wait_gate="${arg#--wait-gate-s=}" ;;
+            *) args+=("$arg") ;;
+        esac
+    done
+    [ "${#args[@]}" -eq 0 ] || die "사용법: ./omx return-start [--pose <자세>] [--dry-run] [--wait-gate-s <초>] [-y]"
+    need_robot
+    arms_up || die "팔이 꺼져 있습니다. ./omx start --no-leader 로 두 세트를 켠 뒤 실행하세요."
+    env="$(rexec cat "$RUN/start.env" 2>/dev/null)"
+    echo "$env" | grep -qx 'LEADER=1' && die "리더가 연결돼 있습니다. ./omx stop 뒤 ./omx start --no-leader 로 켜세요."
+    sync_repo
+    local confirm=--confirm
+    { echo "$env" | grep -qx 'MOCK=1' || [ "${ASSUME_YES:-0}" = 1 ] || [ "$dry_run" = 1 ]; } && confirm=""
+    rexec pgrep -f 'scripts/(pose|return_start)\.py' >/dev/null 2>&1 \
+        && die "다른 ./omx pose 또는 ./omx return-start 가 실행 중입니다."
+
+    local guard_on=0
+    echo "$env" | grep -qx 'GUARD=1' && guard_on=1
+    local tty=""
+    [ -n "$confirm" ] && tty=-i
+    [ -t 0 ] && [ -t 1 ] && [ -n "$confirm" ] && tty=-it
+
+    if [ "$guard_on" = 1 ] && [ "$dry_run" = 0 ]; then
+        trap 'rexec pkill -INT -f "scripts/pose\.py" 2>/dev/null; exit 130' INT TERM HUP
+        docker exec $tty "$ROBOT" bash -ic \
+            "PYTHONPATH=$IN/omx_collision_guard:\$PYTHONPATH python3 -u $IN/scripts/pose.py $(printf '%q' "$pose_name") $confirm" 2>&1 \
+            | grep --line-buffered -v -E 'cannot set terminal process group|no job control'
+        local rc="${PIPESTATUS[0]}"
+        trap - INT TERM HUP
+        return "$rc"
+    fi
+
+    local extra=""
+    [ "$dry_run" = 1 ] && extra="$extra --dry-run"
+    [ -n "$wait_gate" ] && extra="$extra --wait-gate-s $(printf '%q' "$wait_gate")"
+    trap 'rexec pkill -INT -f "scripts/return_start\.py" 2>/dev/null; exit 130' INT TERM HUP
+    docker exec $tty "$ROBOT" bash -ic \
+        "PYTHONPATH=$IN/omx_collision_guard:$IN/scripts:\$PYTHONPATH python3 -u $IN/scripts/return_start.py --pose $(printf '%q' "$pose_name") $confirm $extra" 2>&1 \
+        | grep --line-buffered -v -E 'cannot set terminal process group|no job control'
+    local rc="${PIPESTATUS[0]}"
+    trap - INT TERM HUP
+    return "$rc"
+}
+
 # ---------------------------------------------------------------- stop
 
 stop_pid() {   # container, pid file
@@ -702,7 +760,7 @@ stop_pid() {   # container, pid file
 }
 
 # Robot processes still running in the robot container: "<count> <name>" per name.
-ROBOT_PROCS='ros2_control_node|connect_guard\.py|omx_collision_guard\.[a-z_]+|omx_floor_guard\.[a-z_]+|dxl_monitor\.py|dual_relay\.py|scripts/pose\.py|usb_cam_node_exe'
+ROBOT_PROCS='ros2_control_node|connect_guard\.py|omx_collision_guard\.[a-z_]+|omx_floor_guard\.[a-z_]+|dxl_monitor\.py|dual_relay\.py|scripts/(pose|return_start)\.py|usb_cam_node_exe'
 robot_left() {
     docker exec "$ROBOT" ps -eo args --no-headers 2>/dev/null \
         | grep -o -E "$ROBOT_PROCS" | sort | uniq -c | sed -E 's/^ *//'
@@ -730,7 +788,7 @@ cmd_stop() {
         stop_pid "$CYCLO" "$RUN/cyclo.pid"
     fi
     if running "$ROBOT"; then
-        rexec pkill -INT -f 'scripts/pose\.py' 2>/dev/null
+        rexec pkill -INT -f 'scripts/(pose|return_start)\.py' 2>/dev/null
         # The panel's read-only ROS view (scripts/ui_bridge.py); the panel starts it again with Zenoh.
         rexec sh -c "pkill -INT -f '$RUN/ui_bridge[.]py'; rm -f $RUN/ui_bridge.pid $RUN/ui_bridge.key" 2>/dev/null
         stop_pid "$ROBOT" "$RUN/monitor.pid"
@@ -808,6 +866,7 @@ main() {
         joints) shift; cmd_joints "$@" ;;
         monitor) shift; cmd_monitor "$@" ;;
         pose)   shift; cmd_pose "$@" ;;
+        return-start) shift; cmd_return_start "$@" ;;
         cameras) shift; cmd_cameras "$@" ;;
         panel)  shift; cmd_panel "$@" ;;
         ""|help|-h|--help) usage ;;

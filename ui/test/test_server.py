@@ -83,6 +83,10 @@ class ServerTest(unittest.TestCase):
                          ['pose', 'start', '-y'])
         with self.assertRaises(self.s.BadRequest):
             self.s.omx_command({'cmd': 'pose', 'pose': 'fly'}, self.CFG, self.OFF)
+        self.assertEqual(self.s.omx_command({'cmd': 'return_start', 'pose': 'start'}, self.CFG, self.OFF)[1],
+                         ['return-start', '--pose', 'start', '-y'])
+        with self.assertRaises(self.s.BadRequest):
+            self.s.omx_command({'cmd': 'return_start', 'pose': 'fly'}, self.CFG, self.OFF)
 
     def test_joints_only_with_arms_off(self):
         self.assertEqual(self.s.omx_command({'cmd': 'joints'}, self.CFG, self.OFF)[1], ['joints', '--once'])
@@ -317,6 +321,148 @@ class ServerTest(unittest.TestCase):
         inf.run(dict(body, limit_s=5))
         self.assertEqual(inf.view()['current']['limit_s'], 5)
         inf.clear()
+
+    def _auto_return_inf(self, gate_blocked=None):
+        inf = self.inference()
+        calib = Path(self.tmp.name) / 'calib.json'
+        calib.write_text(json.dumps({'H': [[1, 0, 0], [0, 1, 0], [0, 0, 1]]}))
+        inf.calib_path = str(calib)
+        inf.poll_interval_s = 0.02
+        inf.gate_wait_s = 0.5
+        inf.initial_wait_s = 0.5
+        inf.load_h_fn = lambda p: [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
+
+        before = {'width': 320.0, 'depth': 300.0, 'area': 90000.0, 'center': (0.0, 240.0),
+                  'left': -160.0, 'right': 160.0, 'near': 90.0, 'far': 390.0}
+        folded = {'width': 160.0, 'depth': 155.0, 'area': 23000.0, 'center': (-90.0, 160.0),
+                  'left': -170.0, 'right': -10.0, 'near': 82.5, 'far': 237.5}
+        frames = iter([
+            {'geometry': before, 'total_px': 160000, 'dominance': 1.0},
+        ])
+        inf.fetch_top_bgr = lambda: 'frame'
+        inf.analyze_fn = lambda bgr, H: next(frames, {'geometry': folded, 'total_px': 45000, 'dominance': 0.96})
+        # 팔이 시작 자세(y ~ 60 mm <= 85 mm)로 물러난 상태
+        q_park = [0.0, -1.75, 1.6, 1.5, 0.0, 0.5]
+        names = ['joint1', 'joint2', 'joint3', 'joint4', 'joint5', 'gripper_joint_1']
+        inf.fetch_live_state = lambda: {
+            'arms': {
+                'left': {'follower': {'names': names, 'position': q_park}},
+                'right': {'follower': {'names': names, 'position': q_park}},
+            },
+            'topics': {'gate': {'data': {'active': False, 'stopping': False, 'blocked': gate_blocked}}},
+        }
+        return inf
+
+    def test_inference_auto_return_completes_and_triggers_return(self):
+        inf = self._auto_return_inf()
+        returned = []
+        inf.trigger_return = lambda pose: (returned.append(pose) or True, f'{pose} 복귀 시작')
+        ck = self.checkpoint('auto_ret_ok')
+        with self.assertRaises(self.s.BadRequest):
+            inf.run({'op': 'infer', 'action': 'start', 'model': ck, 'policy_id': 'lerobot:act',
+                     'mode': 'simulation', 'auto_return': True})
+        body = {'op': 'infer', 'action': 'start', 'model': ck, 'policy_id': 'lerobot:act',
+                'mode': 'robot', 'limit_s': 60, 'auto_return': True, 'min_elapsed_s': 0.0, 'hold_s': 0.2}
+        self.assertTrue(inf.run(body)['success'])
+        deadline = time.monotonic() + 2.0
+        while time.monotonic() < deadline and inf.view()['current'] is not None:
+            time.sleep(0.02)
+        view = inf.view()
+        self.assertIsNone(view['current'])
+        self.assertEqual(returned, ['start'])
+        self.assertEqual(self.calls, [['START_INFERENCE'], ['STOP_INFERENCE']])
+        self.assertEqual(view['last_auto']['kind'], 'completed')
+        self.assertTrue(view['last_auto']['returned'])
+
+    def test_inference_auto_return_skips_return_when_gate_blocked(self):
+        inf = self._auto_return_inf(gate_blocked='unconfirmed stop')
+        returned = []
+        inf.trigger_return = lambda pose: (returned.append(pose) or True, 'ok')
+        ck = self.checkpoint('auto_ret_blk')
+        body = {'op': 'infer', 'action': 'start', 'model': ck, 'policy_id': 'lerobot:act',
+                'mode': 'robot', 'limit_s': 60, 'auto_return': True, 'min_elapsed_s': 0.0, 'hold_s': 0.2}
+        inf.run(body)
+        deadline = time.monotonic() + 2.0
+        while time.monotonic() < deadline and inf.view()['current'] is not None:
+            time.sleep(0.02)
+        view = inf.view()
+        self.assertEqual(returned, [])
+        self.assertEqual(self.calls, [['START_INFERENCE'], ['STOP_INFERENCE']])
+        self.assertFalse(view['last_auto']['returned'])
+        self.assertIn('막혀', view['last_auto']['message'])
+
+    def test_inference_auto_return_cancelled_on_manual_stop(self):
+        inf = self._auto_return_inf()
+        returned = []
+        inf.trigger_return = lambda pose: (returned.append(pose) or True, 'ok')
+        ck = self.checkpoint('auto_ret_stop')
+        body = {'op': 'infer', 'action': 'start', 'model': ck, 'policy_id': 'lerobot:act',
+                'mode': 'robot', 'limit_s': 60, 'auto_return': True, 'min_elapsed_s': 5.0, 'hold_s': 0.5}
+        inf.run(body)
+        time.sleep(0.08)
+        inf.run({'op': 'infer', 'action': 'stop'})
+        time.sleep(0.15)
+        self.assertEqual(returned, [])
+        self.assertEqual(self.calls, [['START_INFERENCE'], ['STOP_INFERENCE']])
+        self.assertFalse(inf.view()['completion']['active'])
+
+    def test_worker_start_respects_supervisor_ok_flag(self):
+        orig = self.s.supervisor
+        self.addCleanup(setattr, self.s, 'supervisor', orig)
+        self.s.supervisor = lambda path, method='GET', timeout=5: {
+            'ok': False,
+            'message': 'start/restart failed: ... failed to initialize NVML: Driver Not Loaded',
+        }
+        res = self.s.cyclo_run({'op': 'worker', 'action': 'start'})
+        self.assertFalse(res['success'])
+        self.assertIn('NVIDIA 드라이버', res['message'])
+        self.assertIn('NVML', res['message'])
+
+        self.s.supervisor = lambda path, method='GET', timeout=5: {
+            'ok': True,
+            'message': 'lerobot_server started from exited',
+        }
+        res = self.s.cyclo_run({'op': 'worker', 'action': 'start'})
+        self.assertTrue(res['success'])
+
+        self.s.supervisor = lambda path, method='GET', timeout=5: {
+            'error': 'Cyclo 관리 API에 닿지 않습니다',
+        }
+        res = self.s.cyclo_run({'op': 'worker', 'action': 'start'})
+        self.assertFalse(res['success'])
+
+    def test_run_calls_falls_back_to_inference_error(self):
+        orig = self.s.AGENT.call
+        self.addCleanup(setattr, self.s.AGENT, 'call', orig)
+        self.s.AGENT.call = lambda body, timeout=40: {
+            'success': False,
+            'message': '',
+            'inference_error': 'model load failed',
+        }
+        res = self.s.run_calls([{'service': 'command', 'command': 'START_INFERENCE'}])
+        self.assertFalse(res['success'])
+        self.assertEqual(res['message'], 'model load failed')
+
+    def test_inference_auto_return_waits_for_startup_grace(self):
+        inf = self._auto_return_inf()
+        inf.startup_grace_s = 1.0
+        states = iter([False, False, False])
+        inf.running = staticmethod(lambda: next(states, True))
+        returned = []
+        inf.trigger_return = lambda pose: (returned.append(pose) or True, 'ok')
+        ck = self.checkpoint('auto_ret_grace')
+        body = {'op': 'infer', 'action': 'start', 'model': ck, 'policy_id': 'lerobot:act',
+                'mode': 'robot', 'limit_s': 60, 'auto_return': True, 'min_elapsed_s': 0.0, 'hold_s': 0.2}
+        self.assertTrue(inf.run(body)['success'])
+        deadline = time.monotonic() + 2.0
+        while time.monotonic() < deadline and inf.view()['current'] is not None:
+            time.sleep(0.02)
+        view = inf.view()
+        self.assertIsNone(view['current'])
+        self.assertEqual(returned, ['start'])
+        self.assertEqual(self.calls, [['START_INFERENCE'], ['STOP_INFERENCE']])
+        self.assertEqual(view['last_auto']['kind'], 'completed')
+        self.assertTrue(view['last_auto']['returned'])
 
     def test_scan_models_reads_exported_folder(self):
         d = self.ws / 'model' / 'lerobot' / 'exp_cyclo'

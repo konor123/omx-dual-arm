@@ -322,9 +322,11 @@ function updateControls() {
   const poseOK = up && env.LEADER === '0' && env.GUARD !== '0' && (env.SETS || '').split(',').length > 1 && !busy;
   $$('#poses button').forEach((b) => { b.disabled = !poseOK; });
   const poses = (S.info && S.info.poses) || [];
+  const returnOK = up && env.LEADER === '0' && (env.SETS || '').split(',').length > 1 && !busy && poses.includes('start');
+  $('#btn-return-start').disabled = !returnOK;
   $('#pose-hint').textContent = !poses.length ? 'configs/poses.yaml 이 없습니다.'
     : poseOK ? '두 팔로워를 한 팔씩 그 자세로 옮깁니다.'
-      : '두 세트를 "팔로워만"과 충돌 방지로 켠 뒤 씁니다.';
+      : '두 세트를 "팔로워만"과 충돌 방지로 켠 뒤 씁니다(start 복귀는 충돌 방지 꺼짐 포함).';
   const multi = selectedSets().length > 1;
   $('#opt-guard').disabled = !multi;
 }
@@ -364,6 +366,11 @@ async function startArms() {
 async function runPose(name) {
   if (!await confirmDialog(`자세 ${name}`, `<p>두 팔로워가 <b>${esc(name)}</b> 자세로 한 팔씩 움직입니다. 팔로워 주변을 비우세요.</p>`, '옮기기')) return;
   runCommand({ cmd: 'pose', pose: name });
+}
+
+async function runReturnStart() {
+  if (!await confirmDialog('start 자세 복귀', '<p>두 팔로워가 간격이 넓은 순서로 한 팔씩 <b>start</b> 자세로 복귀합니다. 팔로워 주변을 비우세요.</p>', '복귀')) return;
+  runCommand({ cmd: 'return_start', pose: 'start' });
 }
 
 async function stopAll() {
@@ -745,7 +752,7 @@ function modelOptions() {
   return out;
 }
 
-const I = { pick: '' };   // a model chosen on the learning tab, selected once it is listed
+const I = { pick: '', busy: false, workerBusy: false, workerError: '', autoReturnUser: null };   // a model chosen on the learning tab, selected once it is listed
 
 function fillModels(sel, options, preferred) {
   const key = JSON.stringify(options.map((o) => [o.value, o.group]));
@@ -792,7 +799,7 @@ function inferChecks() {
   out.push(['팔 켜짐', st.arms_up ? 'ok' : 'bad', '켜기에서 팔을 켭니다.']);
   out.push(['팔로워만', st.arms_up && env.LEADER === '0' ? 'ok' : 'bad', '켜기에서 "팔로워만"을 고르고 켭니다(리더가 연결돼 있으면 추론하지 않습니다).']);
   out.push(['Cyclo', cycloReady() ? 'ok' : 'bad', '켜기에서 "Cyclo(녹화·추론) 켜기"를 고르고 켭니다.']);
-  out.push(['LeRobot worker', w && w.container_state === 'running' ? 'ok' : 'bad', '아래 "worker 켜기"를 누릅니다.']);
+  out.push(['LeRobot worker', w && w.container_state === 'running' ? 'ok' : 'bad', '위의 "worker 켜기"를 누릅니다.']);
   if (sets.length > 1) {
     const robot = ($('input[name="inf-mode"]:checked') || {}).value === 'robot';
     out.push([st.gate ? '정책 관문' : '정책 관문 꺼짐', st.gate ? 'ok' : robot ? 'bad' : 'warn', '두 세트는 정책 관문을 거쳐 팔로 갑니다. 관문이 꺼져 있으면 목표가 팔에 닿지 않습니다.']);
@@ -818,7 +825,20 @@ function renderInferLive(inf) {
   }
   const last = iv.last_auto;
   if (last && last.ago_s < 600) {
-    rows.push(['자동 정지', last.success ? `${fmtClock(last.ago_s)} 전에 시간이 다 돼 멈췄습니다` : `<span class="bad">멈추지 못함: ${esc(last.message)}</span>`, !last.success]);
+    if (last.kind === 'completed') {
+      rows.push(['완료 복귀', `${fmtClock(last.ago_s)} 전 · ${esc(last.message || (last.success ? '완료 뒤 복귀' : '정지'))}`, !last.success]);
+    } else {
+      rows.push(['자동 정지', last.success ? `${fmtClock(last.ago_s)} 전에 시간이 다 돼 멈췄습니다` : `<span class="bad">멈추지 못함: ${esc(last.message)}</span>`, !last.success]);
+    }
+  }
+  const comp = iv.completion;
+  if (comp && (comp.active || comp.error || comp.completed)) {
+    const j = comp.judge;
+    const ratio = j && j.width_ratio != null ? `폭 ${j.width_ratio} · 깊이 ${j.depth_ratio} · 채움 ${j.fill}` : '';
+    const hold = comp.hold_s ? `유지 ${Number(comp.held_s || 0).toFixed(1)}/${comp.hold_s} s` : '';
+    const text = comp.error ? esc(comp.error)
+      : [comp.reason || '', ratio, hold].filter(Boolean).map(esc).join(' · ');
+    rows.push(['완료 인식', text, !!comp.error]);
   }
   const gv = gateView();
   const multi = (((S.status || {}).start_env || {}).SETS || '').includes(',');
@@ -857,11 +877,19 @@ function renderInfer() {
     pill.textContent = `${INF_PHASE[inf.inference_phase] || inf.inference_phase}${inf.publish_to_robot ? ' · 실제 팔' : inf.inference_phase === 2 ? ' · 3D 시뮬' : ''}`;
     pill.className = 'pill ' + (inf.inference_phase === 2 ? (inf.publish_to_robot ? 'rec' : 'run') : inf.error ? 'fail' : 'done');
   }
-  $('#inf-note').textContent = inf ? [inf.error ? `오류: ${inf.error}` : '', inf.model_path ? `불러온 모델 ${inf.model_path}` : '', inf.runtime_state ? `상태 ${inf.runtime_state}` : ''].filter(Boolean).join(' · ') : '';
   const w = S.cy && S.cy.worker;
+  if (w && w.container_state === 'running') I.workerError = '';
+  $('#inf-note').textContent = [
+    I.workerError && !(w && w.container_state === 'running') ? `worker 오류: ${I.workerError}` : '',
+    w && w.worker_message ? w.worker_message : '',
+    inf && inf.error ? `오류: ${inf.error}` : '',
+    inf && inf.model_path ? `불러온 모델 ${inf.model_path}` : '',
+    inf && inf.runtime_state ? `상태 ${inf.runtime_state}` : '',
+  ].filter(Boolean).join(' · ');
   const wstate = !w ? '모름' : w.error ? w.error : `${w.container_state === 'running' ? '실행 중' : w.container_state === 'not_created' ? '꺼짐' : w.container_state}${w.image_pulled === false ? ' · 이미지 없음' : ''}`;
   $('#worker-state').textContent = wstate;
-  $('#worker-start').disabled = !w || w.error || w.container_state === 'running' || w.image_pulled === false;
+  $('#worker-start').disabled = I.workerBusy || !w || w.error || w.container_state === 'running' || w.image_pulled === false;
+  $('#worker-start').textContent = I.workerBusy ? '켜는 중…' : 'worker 켜기';
 
   const checks = inferChecks();
   $('#inf-checks').innerHTML = checks.map(([label, cls, hint]) => `<li class="${cls}" title="${esc(cls === 'ok' ? '' : hint)}">${esc(label)}</li>`).join('');
@@ -879,12 +907,22 @@ function renderInfer() {
   $('#inf-sync').disabled = dual;
   if (dual) $('#inf-sync').checked = false;
   $('#inf-sync-hint').textContent = dual ? 'omx_dual 은 Slow Start 대신, 시작 전에 자세 start 로 두 팔을 옮깁니다(충돌 방지를 켜야 합니다).' : '';
+  const robotMode = ($('input[name="inf-mode"]:checked') || {}).value === 'robot';
+  const calibReady = !!(S.info && S.info.calib_ready);
+  const autoOK = dual && robotMode && calibReady;
+  const autoEl = $('#inf-autoreturn');
+  autoEl.disabled = !autoOK;
+  autoEl.checked = autoOK ? (I.autoReturnUser === null ? true : I.autoReturnUser) : false;
+  $('#inf-autoreturn-hint').textContent = !dual ? '두 세트(omx_dual)에서 씁니다.'
+    : !robotMode ? '실제 팔 추론을 고르면 쓸 수 있습니다.'
+      : calibReady ? '위 카메라로 두 번 접기를 확인하면 추론을 멈추고 start 자세로 복귀합니다.'
+        : '위 카메라 보정 파일(calib.json) 또는 OpenCV가 없어 쓸 수 없습니다.';
   const running = inf && [1, 2, 4].includes(inf.inference_phase);
   const blocking = checks.filter(([, cls]) => cls === 'bad');
-  $('#inf-start').disabled = !on || running || !!blocking.length || !sel;
+  $('#inf-start').disabled = !on || running || I.busy || !!blocking.length || !sel;
   $('#inf-start').title = blocking.length ? `${blocking[0][0]}: ${blocking[0][2]}` : !sel ? '모델이 없습니다. 학습 탭에서 학습·내보내기를 합니다.' : '';
   $('#inf-stop').disabled = !on || !running;
-  $('#inf-resume').disabled = !on || !inf || inf.inference_phase !== 3 || !!blocking.length;
+  $('#inf-resume').disabled = !on || I.busy || !inf || inf.inference_phase !== 3 || !!blocking.length;
   $('#inf-unload').disabled = !on || !inf || inf.runtime_state === 'unloaded';
   // An older panel server (static files updated, server not restarted) does not know the time limit.
   const canLimit = !!(S.cy && S.cy.infer);
@@ -904,28 +942,39 @@ function goInfer(path) {
 }
 
 async function infStart(action = 'start') {
-  if (!await ensureRobotType()) return;
-  const mode = $('input[name="inf-mode"]:checked').value;
-  const body = {
-    op: 'infer', action, model: $('#inf-model').value, policy_id: $('#inf-policy').value, mode,
-    instruction: $('#inf-instr').value.trim(), inference_hz: Number($('#inf-hz').value) || 15,
-    initial_pose_sync: $('#inf-sync').checked, initial_pose_sync_duration_s: Number($('#inf-sync-s').value) || 5,
-    robot_type: $('#cy-robot').value, limit_s: $('#inf-limit').disabled ? 0 : Math.max(0, Number($('#inf-limit').value) || 0),
-  };
-  if (mode === 'robot') {
-    const st = S.status || {};
-    const multi = ((st.start_env || {}).SETS || '').includes(',');
-    const sel = modelOptions().find((m) => m.value === body.model);
-    let html = `<p>모델 <b>${esc(sel ? sel.label : body.model)}</b> 의 목표가 실제 팔로 갑니다. 새 모델은 3D 시뮬레이션으로 먼저 확인합니다.</p>`;
-    if (sel && sel.group === 'checkpoint') html += '<p class="warn">내보내기 전 체크포인트입니다.</p>';
-    html += body.limit_s ? `<p>${body.limit_s}초 뒤 조작판 서버가 추론을 멈춥니다(창을 닫아도).</p>` : '<p class="warn">자동 정지가 없습니다. 정지를 눌러야 멈춥니다.</p>';
-    if (multi) html += `<p>정책 명령 관문(configs/dual_arm.yaml)의 관절 범위와 이동량 제한을 거쳐 갑니다. ${st.gate ? '' : '<span class="warn">관문이 꺼져 있어 목표가 팔에 닿지 않습니다.</span>'}</p>`;
-    if (multi && !st.guard) html += '<p class="warn">충돌 방지가 꺼져 있습니다. 두 팔이 부딪혀도 막지 않습니다.</p>';
-    html += '<p>손을 "모두 끄기"와 12 V 플러그 가까이에 두세요.</p>';
-    if (!await confirmDialog('실제 팔로 추론합니다', html, '시작', true)) return;
+  if (I.busy) return;
+  I.busy = true;
+  renderInfer();
+  try {
+    if (!await ensureRobotType()) return;
+    const mode = $('input[name="inf-mode"]:checked').value;
+    const body = {
+      op: 'infer', action, model: $('#inf-model').value, policy_id: $('#inf-policy').value, mode,
+      instruction: $('#inf-instr').value.trim(), inference_hz: Number($('#inf-hz').value) || 15,
+      initial_pose_sync: $('#inf-sync').checked, initial_pose_sync_duration_s: Number($('#inf-sync-s').value) || 5,
+      robot_type: $('#cy-robot').value, limit_s: $('#inf-limit').disabled ? 0 : Math.max(0, Number($('#inf-limit').value) || 0),
+      auto_return: $('#inf-autoreturn').checked,
+    };
+    if (mode === 'robot') {
+      const st = S.status || {};
+      const multi = ((st.start_env || {}).SETS || '').includes(',');
+      const sel = modelOptions().find((m) => m.value === body.model);
+      let html = `<p>모델 <b>${esc(sel ? sel.label : body.model)}</b> 의 목표가 실제 팔로 갑니다. 새 모델은 3D 시뮬레이션으로 먼저 확인합니다.</p>`;
+      if (sel && sel.group === 'checkpoint') html += '<p class="warn">내보내기 전 체크포인트입니다.</p>';
+      html += body.limit_s ? `<p>${body.limit_s}초 뒤 조작판 서버가 추론을 멈춥니다(창을 닫아도).</p>` : '<p class="warn">자동 정지가 없습니다. 정지를 눌러야 멈춥니다.</p>';
+      if (body.auto_return) html += '<p>위 카메라로 두 번 접기가 확인되면 추론을 멈추고 start 자세로 복귀합니다.</p>';
+      if (multi) html += `<p>정책 명령 관문(configs/dual_arm.yaml)의 관절 범위와 이동량 제한을 거쳐 갑니다. ${st.gate ? '' : '<span class="warn">관문이 꺼져 있어 목표가 팔에 닿지 않습니다.</span>'}</p>`;
+      if (multi && !st.guard) html += '<p class="warn">충돌 방지가 꺼져 있습니다. 두 팔이 부딪혀도 막지 않습니다.</p>';
+      html += '<p>손을 "모두 끄기"와 12 V 플러그 가까이에 두세요.</p>';
+      if (!await confirmDialog('실제 팔로 추론합니다', html, '시작', true)) return;
+    }
+    const out = await cyclo(body);
+    if (out.success) toast(out.message || '시작했습니다.');
+  } finally {
+    I.busy = false;
+    renderInfer();
+    refreshCyclo();
   }
-  const out = await cyclo(body);
-  if (out.success) toast(out.message || '시작했습니다.');
 }
 
 function onKey(e) {
@@ -1287,6 +1336,7 @@ async function init() {
   $('#btn-stop').addEventListener('click', stopAll);
   $('#btn-cameras').addEventListener('click', () => runCommand({ cmd: 'cameras' }));
   $('#btn-joints').addEventListener('click', () => runCommand({ cmd: 'joints' }));
+  $('#btn-return-start').addEventListener('click', runReturnStart);
   $('#btn-interrupt').addEventListener('click', () => postJSON('/api/interrupt').catch((e) => toast(e.message, true)));
   $('#start-sets').addEventListener('change', updateControls);
   $$('#learn-kinds button').forEach((b) => b.addEventListener('click', () => showKind(b.dataset.kind)));
@@ -1308,9 +1358,20 @@ async function init() {
   ['#rec-num', '#rec-name'].forEach((id) => $(id).addEventListener('change', () => { R.prepared = ''; refreshCyclo(); }));
   document.addEventListener('keydown', onKey);
   $('#worker-start').addEventListener('click', async () => {
+    if (I.workerBusy) return;
     if (!await confirmDialog('LeRobot worker 켜기', '<p>Cyclo의 LeRobot 추론 컨테이너를 켭니다. GPU 메모리를 씁니다.</p>', '켜기')) return;
-    const out = await cyclo({ op: 'worker', action: 'start' });
-    if (out.success) toast('worker를 켰습니다.');
+    I.workerBusy = true;
+    I.workerError = '';
+    renderInfer();
+    try {
+      const out = await cyclo({ op: 'worker', action: 'start' });
+      if (out.success) toast('worker를 켰습니다.');
+      else I.workerError = out.message || 'worker를 켜지 못했습니다.';
+    } finally {
+      I.workerBusy = false;
+      renderInfer();
+      refreshCyclo();
+    }
   });
   $('#inf-start').addEventListener('click', () => infStart('start'));
   $('#inf-resume').addEventListener('click', () => infStart('resume'));
@@ -1318,6 +1379,7 @@ async function init() {
   $('#inf-unload').addEventListener('click', () => cyclo({ op: 'infer', action: 'finish' }));
   $('#inf-model').addEventListener('change', () => { $('#inf-policy').dataset.key = ''; renderInfer(); });
   $$('input[name="inf-mode"]').forEach((r) => r.addEventListener('change', renderInfer));
+  $('#inf-autoreturn').addEventListener('change', (e) => { I.autoReturnUser = e.target.checked; });
   const canvas = $('#loss-canvas');
   canvas.addEventListener('mousemove', lossHover);
   canvas.addEventListener('mouseleave', () => drawLoss(lossPoints));

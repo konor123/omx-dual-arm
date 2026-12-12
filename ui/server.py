@@ -36,7 +36,9 @@ import yaml
 UI = Path(__file__).resolve().parent
 REPO = UI.parent
 sys.path.insert(0, str(REPO / 'learning'))
+sys.path.insert(0, str(REPO / 'scripts'))
 import omx_lerobot  # noqa: E402
+import fold_watch  # noqa: E402
 
 OMX = REPO / 'omx'
 STATIC = UI / 'static'
@@ -89,6 +91,14 @@ def read_yaml(path):
         return None
 
 
+def has_cv2():
+    try:
+        import cv2  # noqa: F401
+        return True
+    except ImportError:
+        return False
+
+
 def panel_config():
     sets_file = REPO / 'configs' / 'sets.yaml'
     data = read_yaml(sets_file)
@@ -96,10 +106,12 @@ def panel_config():
     cameras = list(((data or {}).get('cameras') or {}).keys()) if isinstance(data, dict) else []
     poses = read_yaml(REPO / 'configs' / 'poses.yaml')
     pose_names = sorted((poses.get('poses') or poses).keys()) if isinstance(poses, dict) else []
+    calib_file = fold_watch.find_calib_file(repo=str(REPO))
     return {
         'sets': sets, 'cameras': cameras, 'poses': [p for p in pose_names if NAME.match(str(p))],
         'sets_file': sets_file.exists(), 'guard_file': (REPO / 'configs' / 'guard.yaml').exists(),
         'dual_file': (REPO / 'configs' / 'dual_arm.yaml').exists(),
+        'calib_file': calib_file, 'calib_ready': bool(calib_file and has_cv2()),
         'mock': MOCK, 'cyclo_url': CYCLO_URL,
     }
 
@@ -643,6 +655,11 @@ def omx_command(body, cfg, st):
         if name not in cfg['poses']:
             raise BadRequest('configs/poses.yaml 에 없는 자세입니다.')
         return f'자세 {name}', ['pose', name, '-y']
+    if cmd == 'return_start':
+        name = body.get('pose') or 'start'
+        if name not in cfg['poses']:
+            raise BadRequest('configs/poses.yaml 에 없는 자세입니다.')
+        return f'자세 {name} 복귀', ['return-start', '--pose', name, '-y']
     if cmd == 'joints':
         if st['arms_up']:
             raise BadRequest('팔이 켜져 있습니다. 관절 값 읽기는 팔이 꺼져 있을 때만 씁니다.')
@@ -1158,7 +1175,7 @@ def run_calls(calls):
             break
     last = results[-1]
     return {'results': results, 'success': all(r.get('success') for r in results) and len(results) == len(calls),
-            'unknown': bool(last.get('unknown')), 'message': last.get('message', '')}
+            'unknown': bool(last.get('unknown')), 'message': last.get('message') or last.get('inference_error') or ''}
 
 
 def events_state(start, end):
@@ -1346,7 +1363,15 @@ class Inference:
         self.timer = None
         self.seq = 0
         self.current = None      # {'started', 'limit_s', 'mode', 'model'}
-        self.last_auto = None    # {'at', 'success', 'message'} of the last time-limit stop
+        self.last_auto = None    # {'at', 'success', 'message', ...} of the last auto stop or completion
+        self.completion = None
+        self.calib_path = None
+        self.poll_interval_s = 0.25
+        self.gate_wait_s = 5.0
+        self.initial_wait_s = 3.0
+        self.startup_grace_s = 5.0
+        self.analyze_fn = fold_watch.cloth_analysis
+        self.load_h_fn = fold_watch.load_homography
 
     @staticmethod
     def limit(body):
@@ -1358,30 +1383,82 @@ class Inference:
             raise BadRequest(f'자동 정지 시간은 0부터 {Inference.MAX_S}초까지입니다(0은 끄지 않음).')
         return value
 
+    def fetch_top_bgr(self):
+        try:
+            with urllib.request.urlopen(f'{BRIDGE_URL}/snapshot/top', timeout=2.0) as r:
+                return fold_watch.decode_jpeg(r.read())
+        except (urllib.error.URLError, OSError, ImportError):
+            return None
+
+    def fetch_live_state(self):
+        return BRIDGE.state()
+
+    def trigger_return(self, pose_name: str):
+        try:
+            job = JOBS.start(f'완료 뒤 {pose_name} 복귀', ['return-start', '--pose', pose_name, '-y'])
+            return True, f'{pose_name} 복귀를 시작했습니다 (작업 #{job.id}).'
+        except Busy as exc:
+            return False, str(exc)
+
+    def _parse_auto_return(self, body):
+        if not body.get('auto_return'):
+            return None
+        if body.get('mode') != 'robot':
+            raise BadRequest('완료 인식 자동 복귀는 실제 팔 추론에서만 씁니다.')
+        pose = str(body.get('return_pose') or 'start')
+        poses = panel_config()['poses']
+        if not NAME.match(pose) or (poses and pose not in poses):
+            raise BadRequest('configs/poses.yaml 에 없는 복귀 자세입니다.')
+        try:
+            hold_s = float(body.get('hold_s') if body.get('hold_s') is not None else 1.3)
+            min_elapsed_s = float(body.get('min_elapsed_s') if body.get('min_elapsed_s') is not None else 8.0)
+        except (TypeError, ValueError):
+            raise BadRequest('완료 인식 시간 설정은 숫자여야 합니다.') from None
+        if not 0.2 <= hold_s <= 30.0 or not 0.0 <= min_elapsed_s <= 120.0:
+            raise BadRequest('완료 인식 유지 시간 또는 최소 경과 시간 범위를 확인하세요.')
+        calib = self.calib_path or fold_watch.find_calib_file(repo=str(REPO))
+        if not calib or not os.path.isfile(calib):
+            raise BadRequest('위 카메라 보정 파일(calib.json)이 없어 완료 인식을 켤 수 없습니다.')
+        if self.analyze_fn is fold_watch.cloth_analysis and not has_cv2():
+            raise BadRequest('OpenCV(cv2)가 없어 완료 인식을 켤 수 없습니다.')
+        try:
+            H = self.load_h_fn(calib)
+        except (OSError, ValueError) as exc:
+            raise BadRequest(f'위 카메라 보정 파일을 읽지 못했습니다: {exc}') from None
+        return {'pose': pose, 'hold_s': hold_s, 'min_elapsed_s': min_elapsed_s, 'calib': calib, 'H': H}
+
     def run(self, body):
         action = body.get('action')
         limit = self.limit(body) if action in ('start', 'resume') else 0
+        auto_cfg = self._parse_auto_return(body) if action in ('start', 'resume') else None
         calls = cyclo_calls(body)
         out = run_calls(calls)
         if action in ('stop', 'finish') and out['success']:
             self.clear()     # a failed stop keeps the time limit as a backstop
         # A start whose answer did not come in time may still have started: keep the limit then too.
         if action in ('start', 'resume') and (out['success'] or out.get('unknown')):
-            self.begin(limit, body.get('mode'), body.get('model'))
+            self.begin(limit, body.get('mode'), body.get('model'), auto_return=auto_cfg)
         return out
 
-    def begin(self, limit, mode, model):
+    def begin(self, limit, mode, model, auto_return=None):
         with self.lock:
             self.seq += 1
+            seq = self.seq
             if self.timer:
                 self.timer.cancel()
             self.timer = None
             self.current = {'started': time.time(), 'limit_s': limit, 'mode': mode, 'model': model}
             self.last_auto = None
+            self.completion = (
+                {'active': True, 'completed': False, 'pose': auto_return['pose'], 'reason': '초기 수건 확인 중'}
+                if auto_return else None
+            )
             if limit:
-                self.timer = threading.Timer(limit, self.auto_stop, args=(self.seq,))
+                self.timer = threading.Timer(limit, self.auto_stop, args=(seq,))
                 self.timer.daemon = True
                 self.timer.start()
+        if auto_return:
+            threading.Thread(target=self._watch_completion, args=(seq, auto_return), daemon=True).start()
 
     def clear(self):
         with self.lock:
@@ -1390,6 +1467,8 @@ class Inference:
                 self.timer.cancel()
             self.timer = None
             self.current = None
+            if self.completion and self.completion.get('active'):
+                self.completion = dict(self.completion, active=False, reason='중단됨')
 
     @staticmethod
     def running():
@@ -1397,6 +1476,127 @@ class Inference:
         state = AGENT.state()
         inf = (state or {}).get('inference')
         return None if not inf else inf.get('inference_phase') in (1, 2, 4)
+
+    def _watch_completion(self, seq, cfg):
+        watcher = fold_watch.CompletionWatcher(
+            folds=2, min_elapsed_s=cfg['min_elapsed_s'], hold_s=cfg['hold_s'],
+        )
+        t0 = time.monotonic()
+        init_ok = False
+        seen_running = False
+        while time.monotonic() - t0 < self.initial_wait_s:
+            with self.lock:
+                if seq != self.seq:
+                    return
+            r = self.running()
+            if r is True:
+                seen_running = True
+            elif r is False and (seen_running or time.monotonic() - t0 >= self.startup_grace_s):
+                with self.lock:
+                    if seq == self.seq:
+                        self.completion = {'active': False, 'completed': False, 'pose': cfg['pose'], 'reason': '추론이 종료됨'}
+                return
+            bgr = self.fetch_top_bgr()
+            if bgr is not None:
+                an = self.analyze_fn(bgr, cfg['H'])
+                if an.get('geometry') is not None:
+                    watcher.set_initial(an['geometry'], total_px=an.get('total_px'), started_at=time.monotonic())
+                    init_ok = True
+                    break
+            time.sleep(min(0.2, self.poll_interval_s))
+        if not init_ok:
+            with self.lock:
+                if seq == self.seq:
+                    self.completion = {
+                        'active': False, 'completed': False, 'pose': cfg['pose'],
+                        'error': '시작 시 위 카메라에서 수건을 찾지 못했습니다',
+                    }
+            return
+
+        done_status = None
+        while True:
+            with self.lock:
+                if seq != self.seq:
+                    return
+            r = self.running()
+            if r is True:
+                seen_running = True
+            elif r is False and (seen_running or time.monotonic() - t0 >= self.startup_grace_s):
+                with self.lock:
+                    if seq == self.seq:
+                        self.completion = dict(self.completion or {}, active=False, reason='추론이 종료됨')
+                        self.current = None
+                return
+            live = self.fetch_live_state()
+            bgr = self.fetch_top_bgr()
+            if bgr is not None:
+                an = self.analyze_fn(bgr, cfg['H'])
+                l_q = fold_watch._extract_arm_q(live, 'left')
+                r_q = fold_watch._extract_arm_q(live, 'right')
+                st = watcher.update(
+                    time.monotonic(), an.get('geometry'),
+                    total_px=an.get('total_px'), dominance=an.get('dominance', 1.0),
+                    left_q=l_q, right_q=r_q,
+                )
+                with self.lock:
+                    if seq != self.seq:
+                        return
+                    self.completion = dict(st, active=not st['completed'], pose=cfg['pose'])
+                if st['completed']:
+                    done_status = st
+                    break
+            time.sleep(self.poll_interval_s)
+
+        out = run_calls(cyclo_calls({'op': 'infer', 'action': 'stop'}))
+        ret_ok = False
+        ret_msg = ''
+        if not out.get('success'):
+            ret_msg = f'추론 정지 실패({out.get("message", "")}). 팔을 움직이지 않았습니다.'
+        else:
+            with self.lock:
+                if seq == self.seq and self.timer:
+                    self.timer.cancel()
+                    self.timer = None
+            gate_ok = False
+            gate_deadline = time.monotonic() + self.gate_wait_s
+            while time.monotonic() < gate_deadline:
+                live_now = self.fetch_live_state()
+                gate = (((live_now or {}).get('topics') or {}).get('gate') or {}).get('data')
+                if isinstance(gate, dict):
+                    if gate.get('blocked'):
+                        ret_msg = f'정책 관문이 막혀 있어 복귀하지 않았습니다: {gate["blocked"]}'
+                        break
+                    if not gate.get('active') and not gate.get('stopping'):
+                        gate_ok = True
+                        break
+                elif not STATUS.get().get('gate'):
+                    gate_ok = True
+                    break
+                time.sleep(min(0.15, self.poll_interval_s))
+            else:
+                if not ret_msg:
+                    ret_msg = '정책 관문이 대기 상태가 되지 않아 복귀하지 않았습니다.'
+
+            if gate_ok:
+                with self.lock:
+                    if seq != self.seq:
+                        return
+                ret_ok, ret_msg = self.trigger_return(cfg['pose'])
+
+        with self.lock:
+            self.last_auto = {
+                'at': time.time(),
+                'kind': 'completed',
+                'success': bool(out.get('success') and ret_ok),
+                'returned': bool(ret_ok),
+                'pose': cfg['pose'],
+                'judge': done_status.get('judge') if done_status else None,
+                'message': ret_msg,
+            }
+            if self.completion:
+                self.completion = dict(self.completion, active=False, returned=bool(ret_ok), message=ret_msg)
+            if seq == self.seq and out.get('success'):
+                self.current = None
 
     def auto_stop(self, seq):
         with self.lock:
@@ -1423,7 +1623,7 @@ class Inference:
             cur = dict(cur, elapsed_s=round(now - cur['started'], 1),
                        remaining_s=round(max(0.0, cur['started'] + cur['limit_s'] - now), 1) if cur['limit_s'] else None)
         last = dict(self.last_auto, ago_s=round(now - self.last_auto['at'], 1)) if self.last_auto else None
-        return {'current': cur, 'last_auto': last}
+        return {'current': cur, 'last_auto': last, 'completion': self.completion}
 
 
 INFER = Inference()
@@ -1436,7 +1636,11 @@ def cyclo_run(body):
             raise BadRequest('worker는 켜기만 합니다. 끄기는 ./omx stop 이나 Cyclo 폴더의 container.sh 로 합니다.')
         # Start only: never build, pull or recreate (the image must keep the GPU_ARCH it was built with).
         out = supervisor(f'/backends/{LEROBOT_RUNTIME}/start', method='POST', timeout=120)
-        return {'results': [out], 'success': 'error' not in out, 'message': out.get('error') or out.get('message', '')}
+        ok = isinstance(out, dict) and 'error' not in out and out.get('ok') is not False
+        msg = (out.get('error') or out.get('message', '')) if isinstance(out, dict) else str(out)
+        if not ok and re.search(r'NVML|Driver Not Loaded|nvidia-container-cli', msg, re.I):
+            msg = f'NVIDIA 드라이버가 로드되지 않아 LeRobot worker를 켤 수 없습니다(호스트에서 nvidia-smi 확인). {msg}'
+        return {'results': [out], 'success': ok, 'message': msg}
     st = STATUS.get()
     if not st['agent']:
         raise Busy('Cyclo가 켜져 있지 않습니다. 켜기에서 "Cyclo(녹화·추론) 켜기"를 고르고 켜세요.')
