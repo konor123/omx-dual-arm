@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OMX 시뮬레이션 라이브 실행 가이드</title>
+<style>
+  :root { color-scheme: light; font: 16px/1.7 "Malgun Gothic", "Apple SD Gothic Neo", system-ui, sans-serif; color: #192b31; background: #f2f6f5; }
+  * { box-sizing: border-box; }
+  body { margin: 0; }
+  header { background: #13383d; color: #f6faf9; padding: 3rem 0 2.5rem; }
+  .wrap { width: min(58rem, calc(100% - 2rem)); margin-inline: auto; }
+  h1, h2, h3 { line-height: 1.35; word-break: keep-all; }
+  h1 { margin: 0 0 .7rem; font-size: clamp(1.9rem, 5vw, 3rem); letter-spacing: -.045em; }
+  h2 { margin: 0 0 1rem; font-size: 1.5rem; }
+  h3 { margin: 1.5rem 0 .4rem; font-size: 1.1rem; }
+  header p { margin: 0; max-width: 39rem; color: #d8e9e7; }
+  nav { display: flex; flex-wrap: wrap; gap: .45rem 1.1rem; margin-top: 1.25rem; }
+  nav a { color: #f6faf9; }
+  a { color: #005e57; text-underline-offset: .2em; }
+  main { padding-block: 1.5rem 3rem; }
+  section { background: #fff; border: 1px solid #d4e2df; border-radius: .85rem; padding: clamp(1rem, 4vw, 2rem); margin-bottom: 1rem; }
+  p, dl, ol, ul { margin: .7rem 0; }
+  li + li { margin-top: .3rem; }
+  dt { font-weight: 700; }
+  dd { margin: .15rem 0 .7rem; }
+  code, kbd { font-family: Consolas, ui-monospace, monospace; background: #eaf2ef; border-radius: .25rem; padding: .08em .32em; overflow-wrap: anywhere; }
+  pre { background: #14292e; color: #f0faf6; border-radius: .55rem; padding: .8rem 1rem; white-space: pre-wrap; }
+  pre code { background: none; padding: 0; }
+  .note { padding: .65rem .9rem; background: #eaf5f0; border-left: .22rem solid #247968; }
+  .table { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; min-width: 29rem; }
+  caption { text-align: left; font-weight: 700; margin: .45rem 0; }
+  th, td { text-align: left; padding: .5rem .65rem; border-bottom: 1px solid #d4e2df; white-space: nowrap; }
+  thead { background: #eaf2ef; }
+  .pass { color: #155e41; }
+  .fail { color: #902f24; }
+  figure { margin: 1rem 0; }
+  img { display: block; width: 100%; height: auto; border-radius: .55rem; }
+  figcaption, .source { font-size: .9rem; color: #435a60; }
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <h1>OMX 시뮬레이션 라이브 실행 가이드</h1>
+    <p>시뮬레이션 PC의 Windows 화면에서 두 로봇팔이 수건을 반으로 접는 모습을 봅니다. 저장해 둔 동작부터 재생하고, 그다음 정책과 수건 자리를 바꿔 직접 계산해 보세요.</p>
+    <nav aria-label="목차">
+      <a href="#prepare">준비</a><a href="#run">실행</a><a href="#controls">창 조작</a><a href="#results">판정 읽기</a><a href="#troubleshoot">문제 해결</a>
+    </nav>
+  </div>
+</header>
+<main class="wrap">
+  <section id="prepare">
+    <h2>1. 터미널 열기</h2>
+    <ol>
+      <li>시뮬레이션 PC의 Windows 바탕화면에서 시작 메뉴를 열고 <strong>PowerShell</strong>을 검색해 실행합니다. 아래 두 줄을 차례대로 붙여 넣으면 WSL의 Ubuntu 작업 폴더로 들어갑니다.</li>
+    </ol>
+    <pre><code>wsl -d Ubuntu-24.04
+cd ~/lecture/robotics/omx-sim-viz-1212</code></pre>
+    <p>시작 메뉴에서 <strong>Ubuntu 24.04</strong>를 바로 열었다면 <code>cd</code> 줄부터 실행하세요. 이후 별도 표시가 없는 명령은 이 Ubuntu 터미널에서 실행합니다.</p>
+    <ol start="2">
+      <li>새로 계산하기 전에 GPU 사용량을 확인합니다.</li>
+    </ol>
+    <pre><code>nvidia-smi</code></pre>
+    <p><code>GPU-Util</code>은 GPU 사용률, <code>Memory-Usage</code>는 점유한 GPU 메모리입니다. <code>Processes</code>에 학습이나 평가 작업이 있는지 살펴보세요. WSL에서 목록이 비어도 사용량이 높으면 Windows 작업 관리자의 <strong>성능 → GPU</strong>를 함께 확인하세요. CPU는 Ubuntu에서 <code>top</code>으로 확인하고 <kbd>q</kbd>로 빠져나옵니다.</p>
+  </section>
+
+  <section id="run">
+    <h2>2. 저장본 재생과 새 계산</h2>
+    <h3>바로 보기</h3>
+    <p>저장본에 들어 있는 로봇팔과 수건의 움직임을 MuJoCo 창에서 재생합니다. 정책 계산을 건너뛰므로 창이 열리면 바로 움직입니다. 결과는 터미널에 표시되고, 동작은 기본 속도(실제 시간 기준 1배)로 반복됩니다.</p>
+    <pre><code>./omx sim play --replay sim/out/viz/act_50013.npz</code></pre>
+    <p>Windows 화면에 뜬 MuJoCo 창을 찾으세요. 아래는 저장된 뷰어 화면입니다.</p>
+    <figure>
+      <img src="omx-sim-clips-2026-12-12/viewer-window.jpg" alt="MuJoCo 창 안의 두 로봇팔과 매트 위 노란 수건">
+      <figcaption>MuJoCo 뷰어에서 수건 접기를 보는 시점</figcaption>
+    </figure>
+    <h3>같은 자리에서 새로 계산하기</h3>
+    <p>아래 명령은 ACT가 카메라 영상을 보고 움직임을 한 번 계산합니다. 계산되는 대로 창에 표시한 뒤 같은 동작을 1배속으로 반복합니다. 수건이 집게와 매트에 닿는 물리 계산 때문에 첫 회는 느립니다. CPU를 다른 작업과 나눠 쓰던 때에는 시뮬레이션 약 14초 분량에 실제 약 2분이 걸렸습니다. 실행 과정에서 학습은 수행하지 않습니다.</p>
+    <pre><code>./omx sim play --policy act --layout 270 --seed 50013</code></pre>
+    <p>PowerShell에서 Ubuntu 터미널을 따로 열지 않고 시작하려면 다음 한 줄을 실행합니다.</p>
+    <pre><code>wsl -d Ubuntu-24.04 -e bash -lc "cd ~/lecture/robotics/omx-sim-viz-1212 &amp;&amp; ./omx sim play --policy act --seed 50013"</code></pre>
+
+    <dl>
+      <dt><code>--policy</code> 로봇팔을 움직이는 방법</dt>
+      <dd><code>expert</code>는 미리 작성한 스크립트, <code>act</code>는 시연을 보고 배운 정책, <code>act_rl2</code>는 ACT에 영상으로 모서리를 추정해 내려놓는 위치를 보정하는 정책입니다. 기본값은 <code>act</code>입니다.</dd>
+      <dt><code>--layout</code> 두 로봇팔의 배치</dt>
+      <dd>팔 사이 거리 기준으로 <code>270</code>(기본값)과 <code>300</code> mm 중에서 고릅니다. 아래 비교 결과는 270 mm 배치입니다.</dd>
+      <dt><code>--seed</code> 수건의 시작 자리 번호</dt>
+      <dd>평가에 쓴 <code>50000</code>~<code>50029</code>에서 고릅니다. 하나를 고르면 수건의 가로·세로 위치와 기울기가 함께 정해집니다. 기본값은 <code>50013</code>입니다.</dd>
+      <dt><code>--dx</code>, <code>--dy</code>, <code>--yaw</code> 수건 자리 직접 입력</dt>
+      <dd>기준 자리에서 오른쪽과 작업자에게서 멀어지는 쪽을 각각 양의 mm로 입력하고, 회전은 도(°)로 입력합니다. 세 옵션 중 하나라도 주면 직접 입력이 적용되고 빠진 값은 0입니다.</dd>
+    </dl>
+    <pre><code>./omx sim play --policy act_rl2 --layout 270 --dx 5 --dy -3 --yaw 2</code></pre>
+    <p>전체 옵션은 <code>./omx sim play --help</code>에서 확인할 수 있습니다. <code>--replay</code>에서는 저장본의 정책·배치·시작 자리가 적용됩니다.</p>
+
+    <h3>A·B·C 자리 비교하기</h3>
+    <p>한 줄씩 실행하고, 다음 명령 전에 현재 창을 종료하세요. B에서는 ACT가 성공한 자리에서 보정을 더한 정책이 실패하고, C에서는 보정을 더한 정책만 성공합니다. 같은 자리에서 정책만 바뀌도록 비교해 보세요.</p>
+    <pre><code>./omx sim play --replay sim/out/viz/act_50013.npz
+./omx sim play --replay sim/out/viz/act_50021.npz
+./omx sim play --replay sim/out/viz/act_rl2_50021.npz
+./omx sim play --replay sim/out/viz/expert_50011.npz
+./omx sim play --replay sim/out/viz/act_50011.npz
+./omx sim play --replay sim/out/viz/act_rl2_50011.npz</code></pre>
+    <p>예를 들어 C를 새로 계산하려면 다음 한 줄을 실행합니다. 정책 이름과 자리 번호를 바꿔 나머지 조합도 실행할 수 있습니다.</p>
+    <pre><code>./omx sim play --policy act_rl2 --layout 270 --seed 50011</code></pre>
+    <div class="table" tabindex="0" role="region" aria-label="270 mm 배치 결과 표">
+      <table>
+        <caption>270 mm 배치의 저장본과 전체 평가 결과</caption>
+        <thead><tr><th scope="col">시작 자리</th><th scope="col">스크립트 시연</th><th scope="col">ACT</th><th scope="col">ACT+RL2</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">A · 50013</th><td class="pass">성공</td><td class="pass">성공</td><td class="pass">성공</td></tr>
+          <tr><th scope="row">B · 50021</th><td class="pass">성공</td><td class="pass">성공</td><td class="fail">실패</td></tr>
+          <tr><th scope="row">C · 50011</th><td class="fail">실패</td><td class="fail">실패</td><td class="pass">성공</td></tr>
+          <tr><th scope="row">전체 평가 성공 수</th><td>10 / 30</td><td>8 / 30</td><td>6 / 30</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="source">근거는 저장본 9개의 결과와 저장소의 <code>sim/results/2026-12-08-layout270/compare_both_50000_50029.md</code>입니다. <a href="omx-시뮬레이션-동작-영상-2026-12-12.html">녹화 영상 보기</a></p>
+  </section>
+
+  <section id="controls">
+    <h2>3. MuJoCo 창 조작</h2>
+    <dl>
+      <dt>시점 돌리기</dt><dd>장면 위에서 마우스 왼쪽 버튼을 누른 채 끕니다.</dd>
+      <dt>화면 이동과 확대</dt><dd>오른쪽 버튼을 누른 채 끌면 시점의 중심이 움직입니다. 마우스 휠을 굴리거나 가운데 버튼을 누른 채 끌면 확대·축소됩니다.</dd>
+      <dt>일시정지</dt><dd>이 뷰어는 프로그램이 장면을 계속 갱신하는 방식이라 <kbd>Space</kbd>로 멈출 수 없습니다. 천천히 보려면 <code>--speed 0.5</code>를 붙여 다시 재생하세요.</dd>
+      <dt>닫기</dt><dd>실행한 터미널로 돌아가 <kbd>Ctrl</kbd>+<kbd>C</kbd>를 누릅니다. 창의 <strong>×</strong> 버튼도 코드상 종료 경로지만 직접 동작은 확인하지 못했습니다. 반복 없이 한 번 재생하고 끝내려면 <code>--once</code>를 붙입니다.</dd>
+    </dl>
+    <pre><code>./omx sim play --replay sim/out/viz/act_50013.npz --speed 0.5 --once</code></pre>
+    <p class="source">마우스 조작과 일시정지 동작은 <code>sim/omx_sim/play.py</code>의 <code>launch_passive</code> 호출과 재생 루프, <a href="https://mujoco.readthedocs.io/en/3.15.0/programming/samples.html#shortcuts">MuJoCo 공식 조작 설명</a>을 대조했습니다.</p>
+  </section>
+
+  <section id="results">
+    <h2>4. 화면과 터미널에서 볼 것</h2>
+    <p>수건의 먼 쪽 두 모서리를 집어 가까운 쪽으로 가져온 다음, 집게를 열고 양쪽 팔이 물러나는 장면을 보세요. 터미널의 <strong>성공·실패, 단계, 모서리 오차, 판정 시각</strong>을 함께 읽으면 어디서 어긋났는지 알 수 있습니다.</p>
+    <p><strong>모서리 오차</strong>는 탁자를 위에서 본 상태에서 접어 온 먼 쪽 모서리와 같은 쪽의 가까운 모서리 사이를 잰 직선 거리입니다. 왼쪽끼리, 오른쪽끼리 각각 재며 높이 차이는 계산에서 빠집니다. 예를 들어 A의 ACT 저장본은 왼쪽 13.9 mm, 오른쪽 14.5 mm입니다.</p>
+    <p><strong>성공</strong>은 수건을 잡았다가 양쪽 집게가 열린 뒤 두 집게 끝이 수건에서 각각 50 mm 이상 떨어진 첫 프레임을 기준으로 판단합니다. 그때 양쪽 오차가 각각 15 mm 이내이고 수건 전체가 매트 안에 있어야 합니다. 충돌 보호 기능이 실행을 중단했거나 끝까지 놓고 물러나는 조건을 충족하지 못하면 실패입니다.</p>
+    <p><code>place</code>는 내려놓은 위치에서 오차가 큰 경우, <code>off_mat</code>는 매트 밖으로 나간 경우입니다. <code>pass_dragged</code>는 판정 때 성공했지만 팔이 더 물러날 때 수건이 끌려 마지막 모서리 오차가 15 mm를 넘은 경우입니다. 그래서 창의 마지막 장면과 판정 순간이 다를 수 있습니다.</p>
+    <p>ACT에는 수건을 위에서 내려다보는 탑뷰 카메라 2대의 영상이 들어갑니다. 창에서 마우스로 돌리는 시점은 관찰용입니다. 정책 카메라 영상은 몇 픽셀만 달라도 이후 동작과 접기 결과가 달라질 수 있어 뷰어와 정책 계산은 별도 프로세스로 실행됩니다.</p>
+    <p class="source">근거는 <code>sim/omx_sim/fold_check.py</code>, <code>sim/omx_sim/rollout.py</code>, <code>sim/omx_sim/play.py</code>, <code>sim/layouts/cameras_270.yaml</code>입니다. <a href="omx-시뮬레이션-실험설계-결과-2026-12-12.html">시뮬레이션 평가 문서</a></p>
+  </section>
+
+  <section id="troubleshoot">
+    <h2>5. 문제가 생겼을 때</h2>
+    <h3>창이 안 뜰 때</h3>
+    <p>시뮬레이션 PC의 Windows 바탕화면에서 <kbd>Alt</kbd>+<kbd>Tab</kbd>으로 MuJoCo 창을 찾아보세요. 없다면 <strong>PowerShell</strong>에서 Ubuntu가 WSL 2인지, WSLg 버전이 표시되는지 확인합니다.</p>
+    <pre><code>wsl -l -v
+wsl --version</code></pre>
+    <p><strong>Ubuntu</strong>에서는 디스플레이 환경과 WSLg 폴더를 확인합니다. 비어 있거나 경로 오류가 나면 Windows에 로그인한 세션에서 Ubuntu를 다시 열어 보세요. 업데이트나 WSL 재시작이 필요한 경우에는 진행 중인 학습·평가가 모두 끝난 뒤 진행하세요. <a href="https://learn.microsoft.com/en-us/windows/wsl/tutorials/gui-apps">Microsoft WSL 그래픽 앱 안내</a></p>
+    <pre><code>printenv DISPLAY WAYLAND_DISPLAY
+ls /mnt/wslg</code></pre>
+    <h3>느리거나 CPU·GPU가 바쁠 때</h3>
+    <p>첫 회는 움직임이 조금씩 진행될 수 있습니다. 터미널의 <code>계산 끝</code> 메시지가 나오면 같은 동작이 반복됩니다. 다른 작업이 CPU나 GPU를 쓰는 중이라면 기존 작업을 그대로 두고 <code>--replay</code>로 보거나, 작업이 끝난 뒤 새로 계산하세요. 재생에서도 창을 그리는 자원은 필요합니다.</p>
+    <h3>폴더나 파일을 못 찾을 때</h3>
+    <p class="note"><strong>워크트리 <code>~/lecture/robotics/omx-sim-viz-1212</code>를 지우지 마세요.</strong> 이 작업 폴더에 뷰어 코드, 실행 환경과 자산을 가리키는 링크, Git에 들어 있지 않은 재생용 파일이 있습니다.</p>
+    <p><code>pwd</code>와 <code>ls sim/out/viz</code>로 작업 위치와 저장본 이름을 확인하세요. 새 계산에서 모델 폴더 오류가 나면 <code>--models</code>에 학습된 모델이 있는 <code>sim/out</code> 경로를 지정할 수 있습니다. 창 없이 보려면 <a href="omx-시뮬레이션-동작-영상-2026-12-12.html">녹화 영상</a>을 여세요.</p>
+  </section>
+
+  <section aria-labelledby="reference">
+    <h2 id="reference">관련 자료와 확인 기록</h2>
+    <ul>
+      <li><a href="omx-시뮬레이션-동작-영상-2026-12-12.html">OMX 시뮬레이션 동작 영상</a></li>
+      <li><a href="omx-모방학습-강화학습-왜-어떻게-효과-2026-12-12.html">OMX 모방학습·강화학습 해설</a></li>
+      <li><a href="OMX%20%EC%9A%A9%EC%96%B4%EC%A7%91%20%E2%80%94%20%EB%AA%A8%EB%B0%A9%ED%95%99%EC%8A%B5%C2%B7%EA%B0%95%ED%99%94%ED%95%99%EC%8A%B5%C2%B7%EC%8B%9C%EB%AE%AC%EB%A0%88%EC%9D%B4%EC%85%98.md">OMX 용어집 노트</a></li>
+    </ul>
+    <p class="source">2026-12-12에 워크트리의 <code>7da8e8b</code>·<code>4561006</code>과 <code>./omx sim play --help</code>를 확인했습니다. A의 ACT 저장본에 <code>--close-after 3</code>을 붙인 점검에서 창 열림 메시지와 종료 코드 0을 확인했습니다.</p>
+  </section>
+</main>
+</body>
+</html>
