@@ -1,0 +1,11 @@
+# 실제 작업대 배치(PLAN.md 3.5절, 2026-12-05 실측·확정). OMX_SIM_LAYOUT=sim/layouts/real_270.yaml 로 켠다.
+# 주지 않은 값(매트, 천 물성, 그리퍼 등)은 sim/omx_sim/scene.py의 SceneConfig 기본값 그대로다.
+# 실제 팔의 configs/guard.yaml 은 쓰지도 읽지도 않는다.
+name: real_270 (PLAN.md 3.5, follower joint-1 axes 270 mm, towel 300 x 215 mm)
+guard_file: sim/layouts/guard_270.yaml        # 팔로워 베이스 (∓135, 0, 0), 작업 방향 +Y
+cameras_file: sim/layouts/cameras_270.yaml    # 탑뷰 2대, 수건 중심 (0, 257.5) 위
+towel_width: 300.0                            # X (PLAN.md 2절, 3.3절)
+towel_depth: 215.0                            # Y (정함 2026-12-05)
+towel_near_y: 150.0                           # 수건 Y 150~365 (PLAN.md 3.5절)
+towel_mass_g: 25.8                            # 300 x 215 mm, 400 g/m^2 (PLAN.md 3.2절 "26 g")
+leader_bases: [[-135, -500, 0], [135, -500, 0]]   # PLAN.md 3.5절 (그림자일 뿐, 물리 없음)

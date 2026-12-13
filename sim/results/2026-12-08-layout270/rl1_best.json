@@ -1,0 +1,42 @@
+{
+  "params": {
+    "place_shift_l": 35.53,
+    "place_shift_r": 28.54,
+    "place_in_l": 5.56,
+    "place_in_r": -2.55,
+    "place_z_mm": 16.41,
+    "retreat_mm": 40.95,
+    "place_pitch_add": 0.5
+  },
+  "picked": "found",
+  "validation": {
+    "seeds": [
+      40000,
+      40029
+    ],
+    "default": {
+      "pass": 7,
+      "n": 30,
+      "mean_reward": -3.909,
+      "median_worse_corner_mm": 22.9,
+      "infeasible": 4
+    },
+    "found": {
+      "pass": 12,
+      "n": 30,
+      "mean_reward": -1.858,
+      "median_worse_corner_mm": 17.9,
+      "infeasible": 4
+    }
+  },
+  "iters": 8,
+  "default_params": {
+    "place_shift_l": 40.0,
+    "place_shift_r": 35.0,
+    "place_in_l": 11.0,
+    "place_in_r": -8.0,
+    "place_z_mm": 22.0,
+    "retreat_mm": 40.0,
+    "place_pitch_add": 0.0
+  }
+}
