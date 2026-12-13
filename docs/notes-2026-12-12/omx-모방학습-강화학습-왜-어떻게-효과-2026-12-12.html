@@ -1,0 +1,382 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="양팔 OMX 수건 반 접기에서 모방학습을 먼저 쓰는 이유와 강화학습 실험이 실제로 바꾼 결과를 설명합니다.">
+<title>OMX 수건 접기 · 모방학습에서 강화학습으로</title>
+<style>
+:root {
+  color-scheme: light;
+  --ink: #142e35; --muted: #486168; --paper: #f3f6f4; --line: #cbdad5;
+  --white: #fff; --teal: #096c61; --teal-soft: #e0f2ed; --orange: #a54b24;
+  --orange-soft: #fcf0e7; --blue: #3d5687; --navy: #122e36;
+  font: 16px/1.7 "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
+}
+*, *::before, *::after { box-sizing: border-box; }
+body { margin: 0; color: var(--ink); background: var(--paper); word-break: keep-all; overflow-wrap: anywhere; }
+a { color: var(--teal); text-underline-offset: .22em; }
+a:focus-visible { outline: 2px solid #b6592d; outline-offset: 4px; }
+p { margin: 0 0 .9rem; }
+h1,h2,h3 { margin: 0; line-height: 1.28; letter-spacing: -.05em; }
+h1 { font-size: clamp(2.12rem, 5.3vw, 4.45rem); }
+h2 { font-size: clamp(1.55rem, 3.2vw, 2.5rem); margin: 0 0 .8rem; }
+h3 { font-size: 1.2rem; margin: 0 0 .55rem; }
+.wrap { width: min(100% - 2.5rem, 69rem); margin-inline: auto; }
+.hero { color: #f7fbfa; background: var(--navy); padding: clamp(2rem, 6vw, 4.75rem) 0 2.3rem; border-bottom: 5px solid #67bcad; }
+.meta { color: #b0d9d3; font-size: .86rem; font-weight: 700; letter-spacing: .025em; margin-bottom: 1rem; }
+.hero h1 span { display: block; color: #a9e0d4; }
+.hero a { color: #c0eae2; }
+.hero h2 { font-size: 1rem; letter-spacing: 0; color: #b0d9d3; margin: 1.6rem 0 .65rem; }
+.summary { display: grid; grid-template-columns: repeat(3, 1fr); gap: .8rem; }
+.summary p { margin: 0; padding: .85rem 1rem; border: 1px solid #47666a; border-top: 3px solid #85cabc; border-radius: .45rem; background: #1c3a40; }
+.summary p:nth-child(2) { border-top-color: #f1aa7e; }
+.summary p:nth-child(3) { border-top-color: #b9c8ee; }
+nav { display: flex; flex-wrap: wrap; gap: .35rem 1.3rem; padding: .9rem 0; border-bottom: 1px solid var(--line); font-size: .9rem; font-weight: 700; }
+main { padding: .7rem 0 3rem; }
+section { padding: clamp(1.8rem, 4.5vw, 3.3rem) 0; border-bottom: 1px solid var(--line); }
+section > p { max-width: 76ch; }
+figure { margin: 1.15rem 0 0; min-width: 0; break-inside: avoid; }
+figure svg { display: block; width: 100%; height: auto; }
+figcaption { color: var(--muted); font-size: .85rem; margin-top: .65rem; }
+.surface { background: var(--white); border: 1px solid var(--line); border-radius: .8rem; padding: clamp(.85rem, 2vw, 1.45rem); }
+.problem-cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: .75rem; }
+.problem-cards .surface { display: grid; grid-template-columns: minmax(0,1fr); gap: .45rem; align-content: start; }
+.problem-cards p { margin: 0; font-size: .93rem; }
+.problem-cards h3 { margin: 0; }
+.problem-cards svg { max-height: 116px; margin: 0 auto .15rem; }
+.method-grid { display: grid; grid-template-columns: minmax(0, .96fr) minmax(0, 1.04fr); align-items: start; gap: 1rem; margin: 1.15rem 0 0; }
+.method-grid figure { margin: 0; }
+.diagram { display: grid; justify-items: center; margin-top: .55rem; }
+.diagram svg { max-height: 40rem; }
+.method-notes { min-width: 0; display: grid; gap: .8rem; }
+.method-notes article { padding: 1.05rem 1.2rem; }
+.method-notes p:last-child { margin-bottom: 0; }
+.imitation { border-left: 4px solid var(--teal); }
+.reinforcement { border-left: 4px solid var(--orange); }
+.code-link, .refs { font-size: .85rem; color: var(--muted); }
+.refs { margin: .65rem 0 0; }
+.refs a + a::before { content: " · "; color: var(--muted); display: inline-block; padding-inline: .25em; }
+details pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.table-wrap { margin-top: 1rem; }
+table { width: 100%; border-collapse: collapse; text-align: left; table-layout: fixed; font-size: .92rem; }
+caption { text-align: left; font-size: 1.15rem; font-weight: 700; margin: 0 0 .5rem; }
+th, td { padding: .55rem .65rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+thead th:first-child { width: 19%; }
+thead th:nth-child(2) { background: var(--teal-soft); }
+thead th:nth-child(3) { background: var(--orange-soft); }
+tbody th { color: var(--muted); }
+.curve { max-width: 46rem; margin-inline: auto; }
+.curve-legend { display: flex; flex-wrap: wrap; gap: .35rem 1.2rem; font-size: .87rem; padding: .5rem 0 0; }
+.key::before { content: ""; width: 1.25em; border-top: .2em solid var(--teal); display: inline-block; margin: 0 .45em .22em 0; }
+.key.rl::before { border-top: .2em dashed var(--orange); }
+.key.scratch::before { border-top: .2em dotted #687982; }
+.results-intro { margin-bottom: .2rem; }
+.results { margin-top: 1rem; }
+.chart { --track: #eaf0ee; --bar: #67808a; margin: 1rem 0 0; }
+.chart + .chart { margin-top: 1.6rem; }
+.chart ol { list-style: none; padding: 0; margin: 0; }
+.chart h4 { font-size: 1rem; margin: 0 0 .65rem; }
+.bar-row, .axis-row { display: grid; grid-template-columns: minmax(10.6rem, 1.22fr) minmax(8rem, 3fr) minmax(8.5rem, 1fr); align-items: center; column-gap: .9rem; row-gap: .22rem; }
+.bar-row { border-bottom: 1px solid #e4eeea; padding: .55rem 0 .5rem; }
+.bar-row.base { --bar: #188575; }
+.bar-row.script-tuned, .bar-row.corrected { --bar: #bd683d; }
+.bar-row.act-tuned { --bar: #687fac; }
+.bar-label { font-size: .91rem; font-weight: 700; }
+.track { position: relative; height: 1.15rem; border-radius: .2rem; background: repeating-linear-gradient(to right, #dbe5e1 0 1px, transparent 1px 25%) var(--track); border-right: 1px solid #dbe5e1; }
+.fill { position: absolute; inset: 0 auto 0 0; width: var(--rate); border-radius: .18rem; background: var(--bar); }
+.ci { position: absolute; top: calc(50% - 1px); left: var(--low); width: calc(var(--high) - var(--low)); height: 2px; background: #172e35; }
+.ci::before,.ci::after { content: ""; position: absolute; width: 2px; height: .88rem; top: 50%; transform: translateY(-50%); background: #172e35; }
+.ci::before { left: 0; }
+.ci::after { right: 0; }
+.bar-value { font-size: .82rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.bar-value strong { font-size: .95rem; display: inline-block; min-width: 3.5rem; }
+.bar-source { grid-column: 1 / -1; font-size: .72rem; line-height: 1.45; }
+.bar-source code { font: inherit; }
+.axis-row { margin: .5rem 0 0; color: var(--muted); font-size: .72rem; }
+.axis { grid-column: 2; display: flex; justify-content: space-between; }
+.note-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: .8rem; margin-top: 1.1rem; }
+.note-grid p:last-child { margin: 0; }
+.unknown { display: inline-block; border-radius: .25rem; background: #f9e9cc; color: #6d400d; font-size: .78rem; font-weight: 700; padding: .12rem .46rem; margin-right: .32rem; }
+.verify { margin: 1.15rem 0; display: grid; gap: .75rem; padding-left: 1.6rem; }
+.verify li { padding: .75rem 1rem; }
+.verify li::marker { color: var(--teal); font-weight: 700; }
+.references { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: .65rem 1.5rem; }
+.references a { font-weight: 700; }
+@media (max-width: 760px) {
+  .wrap { width: min(100% - 1.7rem, 69rem); }
+  .summary, .method-grid, .note-grid, .references { grid-template-columns: 1fr; }
+  .hero h2 { margin-top: 1.2rem; }
+  .summary { gap: .5rem; }
+  .summary p { padding: .65rem .75rem; }
+  .problem-cards { grid-template-columns: 1fr; }
+  .problem-cards .surface { grid-template-columns: 28% minmax(0, 1fr); align-items: center; column-gap: .8rem; }
+  .problem-cards svg { grid-column: 1; grid-row: 1 / 3; margin: 0; }
+  .problem-cards h3,.problem-cards p { grid-column: 2; }
+  .bar-row, .axis-row { grid-template-columns: minmax(0,1fr) auto; gap: .27rem .4rem; }
+  .bar-label { grid-column: 1; grid-row: 1; }
+  .bar-value { grid-column: 2; grid-row: 1; }
+  .bar-value strong { min-width: 0; margin-right: .25rem; }
+  .track { grid-column: 1 / -1; }
+  .axis { grid-column: 1 / -1; }
+  th, td { padding: .5rem .32rem; }
+}
+@media print {
+  body { background: #fff; }
+  .hero, .summary p { color: var(--ink); background: #fff; }
+  .hero h1 span, .hero h2, .hero .meta, .hero a { color: var(--teal); }
+  .wrap { width: 100%; }
+  .fill, .ci, .track { print-color-adjust: exact; }
+}
+</style>
+</head>
+<body>
+<header class="hero">
+  <div class="wrap">
+    <p class="meta">2026-12-12</p>
+    <h1>OMX 수건 접기<span>왜 모방하고, 왜 보정하나</span></h1>
+    <h2>한 화면 요약</h2>
+    <div class="summary">
+      <p><strong>모방학습</strong>은 시연을 따라 양팔로 집고 옮겨 놓는 기본 동작을 빠르게 익히기 위해 쓴다.</p>
+      <p><strong>강화학습</strong>은 기본 동작에서 출발해 시도 결과에 점수를 매기고 더 나은 동작을 찾기 위해 쓴다.</p>
+      <p>지금까지 270 mm 시뮬레이션에서 RL1 스크립트는 15/30을 통과했고, ACT 단독은 8/30, 놓기 보정을 붙인 ACT는 6/30이었다. <a href="#results">결과와 근거</a></p>
+    </div>
+  </div>
+</header>
+<div class="wrap">
+<nav aria-label="문서 목차">
+  <a href="#problem">수건 접기의 어려움</a><a href="#method">학습 방법과 순서</a><a href="#results">실험 효과</a><a href="#next">실데이터 검증</a><a href="#reading">관련 문서</a>
+</nav>
+<main>
+<section id="problem">
+  <h2>같은 움직임으로 접어도 수건은 다르게 놓인다</h2>
+  <p>양팔 OMX의 과제는 수건의 먼 변을 집어 가까운 변 위에 포개는 반 접기다. 손으로 짠 스크립트는 정해 둔 동작을 반복하기 쉽지만, 천과 양팔이 함께 움직이는 동안 벌어지는 변화를 규칙으로 모두 다루기 어렵다.</p>
+  <figure aria-label="수건을 반으로 접을 때 생기는 세 가지 어려움">
+    <div class="problem-cards">
+      <div class="surface">
+        <svg viewBox="0 0 240 108" aria-hidden="true">
+          <path d="M60 26h120v61H60Z" fill="#f5f8f7" stroke="#91a8a3" stroke-width="2" stroke-dasharray="5 5"/>
+          <path d="M49 39Q78 16 107 29T176 22L190 77Q155 73 130 91T54 89Z" fill="#c8eae0" stroke="#13796e" stroke-width="3" stroke-linejoin="round"/>
+          <path d="M64 53q20-13 35 1t37-2q17-11 31-5" fill="none" stroke="#659e93" stroke-width="2"/>
+          <circle cx="49" cy="39" r="5" fill="#ab4c25"/><circle cx="176" cy="22" r="5" fill="#ab4c25"/>
+        </svg>
+        <h3>천 모양이 달라진다</h3>
+        <p>시작 위치가 같아도 주름과 처짐에 따라 집을 모서리가 달라진다.</p>
+      </div>
+      <div class="surface">
+        <svg viewBox="0 0 240 108" aria-hidden="true">
+          <path d="M67 53Q114 81 173 42L180 84Q125 104 60 88Z" fill="#c8eae0" stroke="#13796e" stroke-width="3" stroke-linejoin="round"/>
+          <path d="M19 72 38 35l29 18m154 7-20-37-28 19" fill="none" stroke="#426582" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+          <g fill="#fff" stroke="#426582" stroke-width="3"><circle cx="38" cy="35" r="7"/><circle cx="201" cy="23" r="7"/></g>
+          <circle cx="67" cy="53" r="5" fill="#ab4c25"/><circle cx="173" cy="42" r="5" fill="#ab4c25"/>
+        </svg>
+        <h3>두 팔을 맞춰야 한다</h3>
+        <p>한쪽 팔이 먼저 들거나 더 멀리 가면 천이 비틀려 반대편 모서리도 움직인다.</p>
+      </div>
+      <div class="surface">
+        <svg viewBox="0 0 240 108" aria-hidden="true">
+          <path d="M55 57h132v33H55Z" fill="#c8eae0" stroke="#13796e" stroke-width="3" stroke-linejoin="round"/>
+          <path d="M64 57q33-32 111-22" fill="none" stroke="#ab4c25" stroke-width="3" stroke-dasharray="5 4"/>
+          <path d="M85 14v25m70-25v25m-76-7 6 7 6-7m58 0 6 7 6-7" fill="none" stroke="#426582" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+          <circle cx="55" cy="57" r="4.5" fill="#13796e"/><circle cx="187" cy="57" r="4.5" fill="#13796e"/>
+        </svg>
+        <h3>놓는 순간이 중요하다</h3>
+        <p>이르게 손을 펴면 덜 포개지고, 늦게 물러나면 맞춘 모서리를 다시 끌 수 있다.</p>
+      </div>
+    </div>
+    <figcaption>수건 모서리와 양쪽 손끝을 단순화한 그림이다. <a href="./omx-시뮬레이션-보고서-2026-12-12.html">OMX 장면과 실패 단계</a> · <a href="https://arxiv.org/abs/2208.10552">천 조작 연구 · SpeedFolding</a></figcaption>
+  </figure>
+</section>
+
+<section id="method">
+  <h2>먼저 접는 법을 익히고, 보상으로 개선할 곳을 찾는다</h2>
+  <p>처음부터 시행착오로 배우면 두 팔로 천을 제대로 집고 옮기는 동작부터 탐색해야 한다. 시연으로 기본 동작을 확보하면 보상으로 탐색할 범위를 놓는 위치 같은 구체적인 문제로 좁힐 수 있다. <a href="https://arxiv.org/abs/1709.10089">시연에서 출발하는 로봇 강화학습 논문</a></p>
+  <div class="method-grid">
+    <figure class="surface">
+      <h3>OMX 학습과 평가 흐름</h3>
+      <div class="diagram"><svg id="omx-pipeline" width="100%" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" class="flowchart" style="max-width: 418.8359375px;" viewBox="4 4 418.8359375 652" role="img" aria-label="OMX 학습 파이프라인. 실물과 가상 시연을 LeRobot에 기록하고 ACT를 학습한다. RL1은 스크립트 시연을 개선하고 RL2는 ACT의 놓기를 보정한다. 시뮬레이션에서 평가하고 실물 전이를 검증한다."><style>#omx-pipeline{font-family:'Malgun Gothic','Apple SD Gothic Neo',sans-serif;font-size:17px;fill:#183138;}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#omx-pipeline .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear infinite;stroke-linecap:round;}#omx-pipeline .edge-animation-fast{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 20s linear infinite;stroke-linecap:round;}#omx-pipeline .error-icon{fill:hsl(220.5882352941, 100%, 98.3333333333%);}#omx-pipeline .error-text{fill:rgb(8.5000000002, 5.7500000001, 0);stroke:rgb(8.5000000002, 5.7500000001, 0);}#omx-pipeline .edge-thickness-normal{stroke-width:1px;}#omx-pipeline .edge-thickness-thick{stroke-width:3.5px;}#omx-pipeline .edge-pattern-solid{stroke-dasharray:0;}#omx-pipeline .edge-thickness-invisible{stroke-width:0;fill:none;}#omx-pipeline .edge-pattern-dashed{stroke-dasharray:3;}#omx-pipeline .edge-pattern-dotted{stroke-dasharray:2;}#omx-pipeline .marker{fill:#526b73;stroke:#526b73;}#omx-pipeline .marker.cross{stroke:#526b73;}#omx-pipeline svg{font-family:'Malgun Gothic','Apple SD Gothic Neo',sans-serif;font-size:17px;}#omx-pipeline p{margin:0;}#omx-pipeline .label{font-family:'Malgun Gothic','Apple SD Gothic Neo',sans-serif;color:#333;}#omx-pipeline .cluster-label text{fill:rgb(8.5000000002, 5.7500000001, 0);}#omx-pipeline .cluster-label span{color:rgb(8.5000000002, 5.7500000001, 0);}#omx-pipeline .cluster-label span p{background-color:transparent;}#omx-pipeline .label text,#omx-pipeline span{fill:#333;color:#333;}#omx-pipeline .node rect,#omx-pipeline .node circle,#omx-pipeline .node ellipse,#omx-pipeline .node polygon,#omx-pipeline .node path{fill:#fff4dd;stroke:hsl(40.5882352941, 60%, 83.3333333333%);stroke-width:1px;}#omx-pipeline .rough-node .label text,#omx-pipeline .node .label text,#omx-pipeline .image-shape .label,#omx-pipeline .icon-shape .label{text-anchor:middle;}#omx-pipeline .node .katex path{fill:#000;stroke:#000;stroke-width:1px;}#omx-pipeline .rough-node .label,#omx-pipeline .node .label,#omx-pipeline .image-shape .label,#omx-pipeline .icon-shape .label{text-align:center;}#omx-pipeline .node.clickable{cursor:pointer;}#omx-pipeline .root .anchor path{fill:#526b73!important;stroke-width:0;stroke:#526b73;}#omx-pipeline .arrowheadPath{fill:#0b0b0b;}#omx-pipeline .edgePaths .path{stroke:#526b73;stroke-width:1px;}#omx-pipeline .flowchart-link{stroke:#526b73;fill:none;}#omx-pipeline .edgeLabel{background-color:hsl(-79.4117647059, 100%, 93.3333333333%);text-align:center;}#omx-pipeline .edgeLabel p{background-color:hsl(-79.4117647059, 100%, 93.3333333333%);}#omx-pipeline .edgeLabel rect{opacity:0.5;background-color:hsl(-79.4117647059, 100%, 93.3333333333%);fill:hsl(-79.4117647059, 100%, 93.3333333333%);}#omx-pipeline .labelBkg{background-color:rgba(243.9999999999, 220.9999999998, 255, 0.5);}#omx-pipeline .cluster rect{fill:hsl(220.5882352941, 100%, 98.3333333333%);stroke:hsl(220.5882352941, 60%, 88.3333333333%);stroke-width:1px;}#omx-pipeline .cluster text{fill:rgb(8.5000000002, 5.7500000001, 0);}#omx-pipeline .cluster span{color:rgb(8.5000000002, 5.7500000001, 0);}#omx-pipeline .node .collapsed-indicator{fill:hsl(220.5882352941, 60%, 88.3333333333%);stroke:none;opacity:0.6;}#omx-pipeline .node .collapsed-separator{stroke:hsl(220.5882352941, 60%, 88.3333333333%);stroke-width:0.75px;}#omx-pipeline div.mermaidTooltip{position:absolute;text-align:center;max-width:200px;padding:2px;font-family:'Malgun Gothic','Apple SD Gothic Neo',sans-serif;font-size:12px;background:hsl(220.5882352941, 100%, 98.3333333333%);border:1px solid hsl(220.5882352941, 60%, 88.3333333333%);border-radius:2px;pointer-events:none;z-index:100;}#omx-pipeline .flowchartTitleText{text-anchor:middle;font-size:18px;fill:#183138;}#omx-pipeline rect.text{fill:none;stroke-width:0;}#omx-pipeline .icon-shape,#omx-pipeline .image-shape{background-color:hsl(-79.4117647059, 100%, 93.3333333333%);text-align:center;}#omx-pipeline .icon-shape p,#omx-pipeline .image-shape p{background-color:hsl(-79.4117647059, 100%, 93.3333333333%);padding:2px;}#omx-pipeline .icon-shape .label rect,#omx-pipeline .image-shape .label rect{opacity:0.5;background-color:hsl(-79.4117647059, 100%, 93.3333333333%);fill:hsl(-79.4117647059, 100%, 93.3333333333%);}#omx-pipeline .label-icon{display:inline-block;height:1em;overflow:visible;vertical-align:-0.125em;}#omx-pipeline .node .label-icon path{fill:currentColor;stroke:revert;stroke-width:revert;}#omx-pipeline .node .neo-node{stroke:hsl(40.5882352941, 60%, 83.3333333333%);}#omx-pipeline [data-look="neo"].node rect,#omx-pipeline [data-look="neo"].cluster rect,#omx-pipeline [data-look="neo"].node polygon{stroke:url(#omx-pipeline-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#omx-pipeline [data-look="neo"].swimlane.cluster rect{filter:none;}#omx-pipeline [data-look="neo"].node path{stroke:url(#omx-pipeline-gradient);stroke-width:1px;}#omx-pipeline [data-look="neo"].node .outer-path{filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#omx-pipeline [data-look="neo"].node .neo-line path{stroke:hsl(40.5882352941, 60%, 83.3333333333%);filter:none;}#omx-pipeline [data-look="neo"].node circle{stroke:url(#omx-pipeline-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#omx-pipeline [data-look="neo"].node circle .state-start{fill:#000000;}#omx-pipeline [data-look="neo"].icon-shape .icon{fill:url(#omx-pipeline-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#omx-pipeline [data-look="neo"].icon-shape .icon-neo path{stroke:url(#omx-pipeline-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#omx-pipeline :root{--mermaid-font-family:'Malgun Gothic','Apple SD Gothic Neo',sans-serif;}#omx-pipeline .input rect{fill:rgb(240, 245, 244)!important;stroke:rgb(128, 155, 152)!important;color:rgb(28, 60, 59)!important;stroke-width:1.4px!important;}#omx-pipeline .input polygon{fill:rgb(240, 245, 244)!important;stroke:rgb(128, 155, 152)!important;color:rgb(28, 60, 59)!important;stroke-width:1.4px!important;}#omx-pipeline .input ellipse{fill:rgb(240, 245, 244)!important;stroke:rgb(128, 155, 152)!important;color:rgb(28, 60, 59)!important;stroke-width:1.4px!important;}#omx-pipeline .input circle{fill:rgb(240, 245, 244)!important;stroke:rgb(128, 155, 152)!important;color:rgb(28, 60, 59)!important;stroke-width:1.4px!important;}#omx-pipeline .input path{fill:rgb(240, 245, 244)!important;stroke:rgb(128, 155, 152)!important;color:rgb(28, 60, 59)!important;stroke-width:1.4px!important;}#omx-pipeline .input tspan{fill:rgb(28, 60, 59)!important;}#omx-pipeline .imitation rect{fill:rgb(217, 241, 235)!important;stroke:rgb(15, 118, 110)!important;color:rgb(16, 70, 67)!important;stroke-width:1.6px!important;}#omx-pipeline .imitation polygon{fill:rgb(217, 241, 235)!important;stroke:rgb(15, 118, 110)!important;color:rgb(16, 70, 67)!important;stroke-width:1.6px!important;}#omx-pipeline .imitation ellipse{fill:rgb(217, 241, 235)!important;stroke:rgb(15, 118, 110)!important;color:rgb(16, 70, 67)!important;stroke-width:1.6px!important;}#omx-pipeline .imitation circle{fill:rgb(217, 241, 235)!important;stroke:rgb(15, 118, 110)!important;color:rgb(16, 70, 67)!important;stroke-width:1.6px!important;}#omx-pipeline .imitation path{fill:rgb(217, 241, 235)!important;stroke:rgb(15, 118, 110)!important;color:rgb(16, 70, 67)!important;stroke-width:1.6px!important;}#omx-pipeline .imitation tspan{fill:rgb(16, 70, 67)!important;}#omx-pipeline .reinforcement rect{fill:rgb(255, 237, 221)!important;stroke:rgb(174, 74, 35)!important;color:rgb(118, 52, 25)!important;stroke-width:1.5px!important;}#omx-pipeline .reinforcement polygon{fill:rgb(255, 237, 221)!important;stroke:rgb(174, 74, 35)!important;color:rgb(118, 52, 25)!important;stroke-width:1.5px!important;}#omx-pipeline .reinforcement ellipse{fill:rgb(255, 237, 221)!important;stroke:rgb(174, 74, 35)!important;color:rgb(118, 52, 25)!important;stroke-width:1.5px!important;}#omx-pipeline .reinforcement circle{fill:rgb(255, 237, 221)!important;stroke:rgb(174, 74, 35)!important;color:rgb(118, 52, 25)!important;stroke-width:1.5px!important;}#omx-pipeline .reinforcement path{fill:rgb(255, 237, 221)!important;stroke:rgb(174, 74, 35)!important;color:rgb(118, 52, 25)!important;stroke-width:1.5px!important;}#omx-pipeline .reinforcement tspan{fill:rgb(118, 52, 25)!important;}#omx-pipeline .eval rect{fill:rgb(231, 238, 251)!important;stroke:rgb(75, 98, 144)!important;color:rgb(40, 59, 96)!important;stroke-width:1.5px!important;}#omx-pipeline .eval polygon{fill:rgb(231, 238, 251)!important;stroke:rgb(75, 98, 144)!important;color:rgb(40, 59, 96)!important;stroke-width:1.5px!important;}#omx-pipeline .eval ellipse{fill:rgb(231, 238, 251)!important;stroke:rgb(75, 98, 144)!important;color:rgb(40, 59, 96)!important;stroke-width:1.5px!important;}#omx-pipeline .eval circle{fill:rgb(231, 238, 251)!important;stroke:rgb(75, 98, 144)!important;color:rgb(40, 59, 96)!important;stroke-width:1.5px!important;}#omx-pipeline .eval path{fill:rgb(231, 238, 251)!important;stroke:rgb(75, 98, 144)!important;color:rgb(40, 59, 96)!important;stroke-width:1.5px!important;}#omx-pipeline .eval tspan{fill:rgb(40, 59, 96)!important;}</style><g><marker id="omx-pipeline_flowchart-v2-pointEnd" class="marker flowchart-v2" viewBox="0 0 10 10" refX="5" refY="5" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" orient="auto"><path d="M 0 0 L 10 5 L 0 10 z" class="arrowMarkerPath" style="stroke-width: 1; stroke-dasharray: 1, 0;"></path></marker><marker id="omx-pipeline_flowchart-v2-pointStart" class="marker flowchart-v2" viewBox="0 0 10 10" refX="4.5" refY="5" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" orient="auto"><path d="M 0 5 L 10 10 L 10 0 z" class="arrowMarkerPath" style="stroke-width: 1; stroke-dasharray: 1, 0;"></path></marker><marker id="omx-pipeline_flowchart-v2-pointEnd-margin" class="marker flowchart-v2" viewBox="0 0 11.5 14" refX="11.5" refY="7" markerUnits="userSpaceOnUse" markerWidth="10.5" markerHeight="14" orient="auto"><path d="M 0 0 L 11.5 7 L 0 14 z" class="arrowMarkerPath" style="stroke-width: 0; stroke-dasharray: 1, 0;"></path></marker><marker id="omx-pipeline_flowchart-v2-pointStart-margin" class="marker flowchart-v2" viewBox="0 0 11.5 14" refX="1" refY="7" markerUnits="userSpaceOnUse" markerWidth="11.5" markerHeight="14" orient="auto"><polygon points="0,7 11.5,14 11.5,0" class="arrowMarkerPath" style="stroke-width: 0; stroke-dasharray: 1, 0;"></polygon></marker><marker id="omx-pipeline_flowchart-v2-circleEnd" class="marker flowchart-v2" viewBox="0 0 10 10" refX="11" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto"><circle cx="5" cy="5" r="5" class="arrowMarkerPath" style="stroke-width: 1; stroke-dasharray: 1, 0;"></circle></marker><marker id="omx-pipeline_flowchart-v2-circleStart" class="marker flowchart-v2" viewBox="0 0 10 10" refX="-1" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto"><circle cx="5" cy="5" r="5" class="arrowMarkerPath" style="stroke-width: 1; stroke-dasharray: 1, 0;"></circle></marker><marker id="omx-pipeline_flowchart-v2-circleEnd-margin" class="marker flowchart-v2" viewBox="0 0 10 10" refY="5" refX="12.25" markerUnits="userSpaceOnUse" markerWidth="14" markerHeight="14" orient="auto"><circle cx="5" cy="5" r="5" class="arrowMarkerPath" style="stroke-width: 0; stroke-dasharray: 1, 0;"></circle></marker><marker id="omx-pipeline_flowchart-v2-circleStart-margin" class="marker flowchart-v2" viewBox="0 0 10 10" refX="-2" refY="5" markerUnits="userSpaceOnUse" markerWidth="14" markerHeight="14" orient="auto"><circle cx="5" cy="5" r="5" class="arrowMarkerPath" style="stroke-width: 0; stroke-dasharray: 1, 0;"></circle></marker><marker id="omx-pipeline_flowchart-v2-crossEnd" class="marker cross flowchart-v2" viewBox="0 0 11 11" refX="12" refY="5.2" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto"><path d="M 1,1 l 9,9 M 10,1 l -9,9" class="arrowMarkerPath" style="stroke-width: 2; stroke-dasharray: 1, 0;"></path></marker><marker id="omx-pipeline_flowchart-v2-crossStart" class="marker cross flowchart-v2" viewBox="0 0 11 11" refX="-1" refY="5.2" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto"><path d="M 1,1 l 9,9 M 10,1 l -9,9" class="arrowMarkerPath" style="stroke-width: 2; stroke-dasharray: 1, 0;"></path></marker><marker id="omx-pipeline_flowchart-v2-crossEnd-margin" class="marker cross flowchart-v2" viewBox="0 0 15 15" refX="17.7" refY="7.5" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" orient="auto"><path d="M 1,1 L 14,14 M 1,14 L 14,1" class="arrowMarkerPath" style="stroke-width: 2.5;"></path></marker><marker id="omx-pipeline_flowchart-v2-crossStart-margin" class="marker cross flowchart-v2" viewBox="0 0 15 15" refX="-3.5" refY="7.5" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" orient="auto"><path d="M 1,1 L 14,14 M 1,14 L 14,1" class="arrowMarkerPath" style="stroke-width: 2.5; stroke-dasharray: 1, 0;"></path></marker><g class="root"><g class="clusters"></g><g class="edges edgePaths"><path d="M107.32812500000001,146L107.32812500000001,158.92893218813452Q107.32812500000001,166 114.39919281186549,166L192.4237238548012,166Q199.49479166666669,166 199.49479166666669,173.07106781186548L199.49479166666669,182" id="omx-pipeline-L_human_data_0" class="edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style="stroke-dasharray: 0 0 118.83832550048828 4; stroke-dashoffset: 0;;" data-edge="true" data-et="edge" data-id="L_human_data_0" data-points="W3sieCI6MTA3LjMyODEyNTAwMDAwMDAxLCJ5IjoxNDZ9LHsieCI6MTA3LjMyODEyNTAwMDAwMDAxLCJ5IjoxNjZ9LHsieCI6MTk5LjQ5NDc5MTY2NjY2NjY5LCJ5IjoxNjZ9LHsieCI6MTk5LjQ5NDc5MTY2NjY2NjY5LCJ5IjoxODZ9XQ==" data-look="neo" marker-end="url(#omx-pipeline_flowchart-v2-pointEnd-margin)"></path><path d="M320,59L320,95" id="omx-pipeline-L_tune_rules_0" class="edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style="stroke-dasharray: 0 0 32 4; stroke-dashoffset: 0;;" data-edge="true" data-et="edge" data-id="L_tune_rules_0" data-points="W3sieCI6MzIwLCJ5Ijo1OX0seyJ4IjozMjAsInkiOjk5fV0=" data-look="neo" marker-end="url(#omx-pipeline_flowchart-v2-pointEnd-margin)"></path><path d="M320,146L320,158.92893218813452Q320,166 312.9289321881345,166L280.6335678118655,166Q273.5625,166 273.5625,173.07106781186548L273.5625,182" id="omx-pipeline-L_rules_data_0" class="edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style="stroke-dasharray: 0 0 73.10919952392578 4; stroke-dashoffset: 0;;" data-edge="true" data-et="edge" data-id="L_rules_data_0" data-points="W3sieCI6MzIwLCJ5IjoxNDZ9LHsieCI6MzIwLCJ5IjoxNjZ9LHsieCI6MjczLjU2MjUsInkiOjE2Nn0seyJ4IjoyNzMuNTYyNSwieSI6MTg2fV0=" data-look="neo" marker-end="url(#omx-pipeline_flowchart-v2-pointEnd-margin)"></path><path d="M236.52864583333334,233L236.52864583333334,269" id="omx-pipeline-L_data_act_0" class="edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style="stroke-dasharray: 0 0 32 4; stroke-dashoffset: 0;;" data-edge="true" data-et="edge" data-id="L_data_act_0" data-points="W3sieCI6MjM2LjUyODY0NTgzMzMzMzM0LCJ5IjoyMzN9LHsieCI6MjM2LjUyODY0NTgzMzMzMzM0LCJ5IjoyNzN9XQ==" data-look="neo" marker-end="url(#omx-pipeline_flowchart-v2-pointEnd-margin)"></path><path d="M174.66536458333334,320L174.66536458333334,332.9289321881345Q174.66536458333334,340 167.59429677146787,340L57.071067811865476,340Q50,340 50,347.0710678118655L50,419.9289321881345Q50,427 57.071067811865476,427L100.21799468813452,427Q107.2890625,427 107.2890625,434.0710678118655L107.2890625,443" id="omx-pipeline-L_act_sim_0" class="edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style="stroke-dasharray: 0 0 290.2978820800781 4; stroke-dashoffset: 0;;" data-edge="true" data-et="edge" data-id="L_act_sim_0" data-points="W3sieCI6MTc0LjY2NTM2NDU4MzMzMzM0LCJ5IjozMjB9LHsieCI6MTc0LjY2NTM2NDU4MzMzMzM0LCJ5IjozNDB9LHsieCI6NTAsInkiOjM0MH0seyJ4Ijo1MCwieSI6NDI3fSx7IngiOjEwNy4yODkwNjI1LCJ5Ijo0Mjd9LHsieCI6MTA3LjI4OTA2MjUsInkiOjQ0N31d" data-look="neo" marker-end="url(#omx-pipeline_flowchart-v2-pointEnd-margin)"></path><path d="M236.52864583333334,320L236.52864583333334,336.9830729166667Q236.52864583333334,340 239.54557291666669,340L239.54557291666669,340Q242.5625,340 242.5625,343.0169270833333L242.5625,356" id="omx-pipeline-L_act_adjust_0" class="edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style="stroke-dasharray: 0 0 35.76051330566406 4; stroke-dashoffset: 0;;" data-edge="true" data-et="edge" data-id="L_act_adjust_0" data-points="W3sieCI6MjM2LjUyODY0NTgzMzMzMzM0LCJ5IjozMjB9LHsieCI6MjM2LjUyODY0NTgzMzMzMzM0LCJ5IjozNDB9LHsieCI6MjQyLjU2MjUsInkiOjM0MH0seyJ4IjoyNDIuNTYyNSwieSI6MzYwfV0=" data-look="neo" marker-end="url(#omx-pipeline_flowchart-v2-pointEnd-margin)"></path><path d="M242.5625,407L242.5625,419.9289321881345Q242.5625,427 235.49143218813452,427L192.34450531186548,427Q185.2734375,427 185.2734375,434.0710678118655L185.2734375,443" id="omx-pipeline-L_adjust_sim_0" class="edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style="stroke-dasharray: 0 0 83.96077728271484 4; stroke-dashoffset: 0;;" data-edge="true" data-et="edge" data-id="L_adjust_sim_0" data-points="W3sieCI6MjQyLjU2MjUsInkiOjQwN30seyJ4IjoyNDIuNTYyNSwieSI6NDI3fSx7IngiOjE4NS4yNzM0Mzc1LCJ5Ijo0Mjd9LHsieCI6MTg1LjI3MzQzNzUsInkiOjQ0N31d" data-look="neo" marker-end="url(#omx-pipeline_flowchart-v2-pointEnd-margin)"></path><path d="M298.39192708333337,320L298.39192708333337,332.9289321881345Q298.39192708333337,340 305.46299489519885,340L370.2570571881345,340Q377.328125,340 377.328125,347.0710678118655L377.328125,383.5L377.328125,470.5L377.328125,547.5L377.328125,573.9289321881345Q377.328125,581 370.2570571881345,581L280.22080739519885,581Q273.14973958333337,581 273.14973958333337,588.0710678118655L273.14973958333337,597" id="omx-pipeline-L_act_real_0" class="edge-thickness-normal edge-pattern-dotted edge-thickness-normal edge-pattern-solid flowchart-link" style="stroke-dasharray: 0 0 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 4; stroke-dashoffset: 0;;" data-edge="true" data-et="edge" data-id="L_act_real_0" data-points="W3sieCI6Mjk4LjM5MTkyNzA4MzMzMzM3LCJ5IjozMjB9LHsieCI6Mjk4LjM5MTkyNzA4MzMzMzM3LCJ5IjozNDB9LHsieCI6Mzc3LjMyODEyNSwieSI6MzQwfSx7IngiOjM3Ny4zMjgxMjUsInkiOjM4My41fSx7IngiOjM3Ny4zMjgxMjUsInkiOjQ3MC41fSx7IngiOjM3Ny4zMjgxMjUsInkiOjU0Ny41fSx7IngiOjM3Ny4zMjgxMjUsInkiOjU4MX0seyJ4IjoyNzMuMTQ5NzM5NTgzMzMzMzcsInkiOjU4MX0seyJ4IjoyNzMuMTQ5NzM5NTgzMzMzMzcsInkiOjYwMX1d" data-look="neo" marker-end="url(#omx-pipeline_flowchart-v2-pointEnd-margin)"></path><path d="M146.28125,494L146.28125,573.9289321881345Q146.28125,581 153.35231781186548,581L186.09950510480118,581Q193.17057291666666,581 193.17057291666666,588.0710678118655L193.17057291666666,597" id="omx-pipeline-L_sim_real_0" class="edge-thickness-normal edge-pattern-dotted edge-thickness-normal edge-pattern-solid flowchart-link" style="stroke-dasharray: 0 0 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 4; stroke-dashoffset: 0;;" data-edge="true" data-et="edge" data-id="L_sim_real_0" data-points="W3sieCI6MTQ2LjI4MTI1LCJ5Ijo0OTR9LHsieCI6MTQ2LjI4MTI1LCJ5Ijo1ODF9LHsieCI6MTkzLjE3MDU3MjkxNjY2NjY2LCJ5Ijo1ODF9LHsieCI6MTkzLjE3MDU3MjkxNjY2NjY2LCJ5Ijo2MDF9XQ==" data-look="neo" marker-end="url(#omx-pipeline_flowchart-v2-pointEnd-margin)"></path></g><g class="edgeLabels"><g class="edgeLabel" transform="translate(49.8984375, 383.5)"><g class="label" data-id="L_act_sim_0" transform="translate(0.5, -9.5)"><g><rect class="background" style="" x="-38.3984375" y="-4" width="75.796875" height="27"></rect><text y="-10.1" text-anchor="middle" style=""><tspan class="text-outer-tspan row" x="0" y="-0.1em" dy="1.1em" text-anchor="middle"><tspan font-style="normal" class="text-inner-tspan" font-weight="normal">ACT</tspan><tspan font-style="normal" class="text-inner-tspan" font-weight="normal"> 단독</tspan></tspan></text></g></g></g><g class="edgeLabel" transform="translate(146.2734375, 547.5)"><g class="label" data-id="L_sim_real_0" transform="translate(0, -9.5)"><g><rect class="background" style="" x="-38.9921875" y="-4" width="77.984375" height="27"></rect><text y="-10.1" text-anchor="middle" style=""><tspan class="text-outer-tspan row" x="0" y="-0.1em" dy="1.1em" text-anchor="middle"><tspan font-style="normal" class="text-inner-tspan" font-weight="normal">전이</tspan><tspan font-style="normal" class="text-inner-tspan" font-weight="normal"> 검증</tspan></tspan></text></g></g></g></g><g class="nodes"><g class="node default input" id="omx-pipeline-flowchart-human-0" data-look="neo" transform="translate(107.32812500000001, 122.5)"><rect class="basic label-container" style="fill:#f0f5f4 !important;stroke:#809b98 !important;stroke-width:1.4px !important" x="-77.8359375" y="-23.5" width="155.671875" height="47"></rect><g class="label" style="color:#1c3c3b !important" transform="translate(0, -11.5)"><rect></rect><g><rect class="background" style="stroke: none"></rect><text y="-10.1" style="fill:#1c3c3b !important"><tspan class="text-outer-tspan row" x="0" y="-0.1em" dy="1.1em"><tspan font-style="normal" class="text-inner-tspan" font-weight="normal">실물</tspan><tspan font-style="normal" class="text-inner-tspan" font-weight="normal"> ·</tspan><tspan font-style="normal" class="text-inner-tspan" font-weight="normal"> 사람</tspan><tspan font-style="normal" class="text-inner-tspan" font-weight="normal"> 시연</tspan></tspan></text></g></g></g><g class="node default input" id="omx-pipeline-flowchart-rules-1" data-look="neo" transform="translate(320, 122.5)"><rect class="basic label-container" style="fill:#f0f5f4 !important;stroke:#809b98 !important;stroke-width:1.4px !important" x="-94.8359375" y="-23.5" width="189.671875" height="47"></rect><g class="label" style="color:#1c3c3b !important" transform="translate(0, -11.5)"><rect></rect><g><rect class="background" style="stroke: none"></rect><text y="-10.1" style="fill:#1c3c3b !important"><tspan class="text-outer-tspan row" x="0" y="-0.1em" dy="1.1em"><tspan font-style="normal" class="text-inner-tspan" font-weight="normal">가상</tspan><tspan font-style="normal" class="text-inner-tspan" font-weight="normal"> ·</tspan><tspan font-style="normal" class="text-inner-tspan" font-weight="normal"> 스크립트</tspan><tspan font-style="normal" class="text-inner-tspan" font-weight="normal"> 시연</tspan></tspan></text></g></g></g><g class="node default reinforcement" id="omx-pipeline-flowchart-tune-2" data-look="neo" transform="translate(320, 35.5)"><rect class="basic label-container" style="fill:#ffeddd !important;stroke:#ae4a23 !important;stroke-width:1.5px !important" x="-94.7734375" y="-23.5" width="189.546875" height="47"></rect><g class="label" style="color:#763419 !important" transform="translate(0, -11.5)"><rect></rect><g><rect class="background" style="stroke: none"></rect><text y="-10.1" style="fill:#763419 !important"><tspan class="text-outer-tspan row" x="0" y="-0.1em" dy="1.1em"><tspan font-style="normal" class="text-inner-tspan" font-weight="normal">RL1</tspan><tspan font-style="normal" class="text-inner-tspan" font-weight="normal"> ·</tspan><tspan font-style="normal" class="text-inner-tspan" font-weight="normal"> 시연</tspan><tspan font-style="normal" class="text-inner-tspan" font-weight="normal"> 규칙</tspan><tspan font-style="normal" class="text-inner-tspan" font-weight="normal"> 탐색</tspan></tspan></text></g></g></g><g class="node default imitation" id="omx-pipeline-flowchart-data-3" data-look="neo" transform="translate(236.52864583333334, 209.5)"><rect class="basic label-container" style="fill:#d9f1eb !important;stroke:#0f766e !important;stroke-width:1.6px !important" x="-121.1015625" y="-23.5" width="242.203125" height="47"></rect><g class="label" style="color:#104643 !important" transform="translate(0, -11.5)"><rect></rect><g><rect class="background" style="stroke: none"></rect><text y="-10.1" style="fill:#104643 !important"><tspan class="text-outer-tspan row" x="0" y="-0.1em" dy="1.1em"><tspan font-style="normal" class="text-inner-tspan" font-weight="normal">LeRobot</tspan><tspan font-style="normal" class="text-inner-tspan" font-weight="normal"> ·</tspan><tspan font-style="normal" class="text-inner-tspan" font-weight="normal"> 영상과</tspan><tspan font-style="normal" class="text-inner-tspan" font-weight="normal"> 관절</tspan><tspan font-style="normal" class="text-inner-tspan" font-weight="normal"> 기록</tspan></tspan></text></g></g></g><g class="node default imitation" id="omx-pipeline-flowchart-act-4" data-look="neo" transform="translate(236.52864583333334, 296.5)"><rect class="basic label-container" style="fill:#d9f1eb !important;stroke:#0f766e !important;stroke-width:1.6px !important" x="-133.7265625" y="-23.5" width="267.453125" height="47"></rect><g class="label" style="color:#104643 !important" transform="translate(0, -11.5)"><rect></rect><g><rect class="background" style="stroke: none"></rect><text y="-10.1" style="fill:#104643 !important"><tspan class="text-outer-tspan row" x="0" y="-0.1em" dy="1.1em"><tspan font-style="normal" class="text-inner-tspan" font-weight="normal">ACT</tspan><tspan font-style="normal" class="text-inner-tspan" font-weight="normal"> ·</tspan><tspan font-style="normal" class="text-inner-tspan" font-weight="normal"> 다음</tspan><tspan font-style="normal" class="text-inner-tspan" font-weight="normal"> 동작을</tspan><tspan font-style="normal" class="text-inner-tspan" font-weight="normal"> 묶어서</tspan><tspan font-style="normal" class="text-inner-tspan" font-weight="normal"> 예측</tspan></tspan></text></g></g></g><g class="node default eval" id="omx-pipeline-flowchart-sim-5" data-look="neo" transform="translate(146.28125, 470.5)"><rect class="basic label-container" style="fill:#e7eefb !important;stroke:#4b6290 !important;stroke-width:1.5px !important" x="-126.9765625" y="-23.5" width="253.953125" height="47"></rect><g class="label" style="color:#283b60 !important" transform="translate(0, -11.5)"><rect></rect><g><rect class="background" style="stroke: none"></rect><text y="-10.1" style="fill:#283b60 !important"><tspan class="text-outer-tspan row" x="0" y="-0.1em" dy="1.1em"><tspan font-style="normal" class="text-inner-tspan" font-weight="normal">시뮬레이션에서</tspan><tspan font-style="normal" class="text-inner-tspan" font-weight="normal"> 반</tspan><tspan font-style="normal" class="text-inner-tspan" font-weight="normal"> 접기</tspan><tspan font-style="normal" class="text-inner-tspan" font-weight="normal"> 평가</tspan></tspan></text></g></g></g><g class="node default reinforcement" id="omx-pipeline-flowchart-adjust-6" data-look="neo" transform="translate(242.5625, 383.5)"><rect class="basic label-container" style="fill:#ffeddd !important;stroke:#ae4a23 !important;stroke-width:1.5px !important" x="-114.765625" y="-23.5" width="229.53125" height="47"></rect><g class="label" style="color:#763419 !important" transform="translate(0, -11.5)"><rect></rect><g><rect class="background" style="stroke: none"></rect><text y="-10.1" style="fill:#763419 !important"><tspan class="text-outer-tspan row" x="0" y="-0.1em" dy="1.1em"><tspan font-style="normal" class="text-inner-tspan" font-weight="normal">RL2</tspan><tspan font-style="normal" class="text-inner-tspan" font-weight="normal"> ·</tspan><tspan font-style="normal" class="text-inner-tspan" font-weight="normal"> 놓기</tspan><tspan font-style="normal" class="text-inner-tspan" font-weight="normal"> 직전</tspan><tspan font-style="normal" class="text-inner-tspan" font-weight="normal"> 손끝</tspan><tspan font-style="normal" class="text-inner-tspan" font-weight="normal"> 보정</tspan></tspan></text></g></g></g><g class="node default eval" id="omx-pipeline-flowchart-real-7" data-look="neo" transform="translate(233.16015625, 624.5)"><rect class="basic label-container" style="fill:#e7eefb !important;stroke:#4b6290 !important;stroke-width:1.5px !important" x="-129.96875" y="-23.5" width="259.9375" height="47"></rect><g class="label" style="color:#283b60 !important" transform="translate(0, -11.5)"><rect></rect><g><rect class="background" style="stroke: none"></rect><text y="-10.1" style="fill:#283b60 !important"><tspan class="text-outer-tspan row" x="0" y="-0.1em" dy="1.1em"><tspan font-style="normal" class="text-inner-tspan" font-weight="normal">실물에서</tspan><tspan font-style="normal" class="text-inner-tspan" font-weight="normal"> 새</tspan><tspan font-style="normal" class="text-inner-tspan" font-weight="normal"> 시작</tspan><tspan font-style="normal" class="text-inner-tspan" font-weight="normal"> 위치로</tspan><tspan font-style="normal" class="text-inner-tspan" font-weight="normal"> 검증</tspan></tspan></text></g></g></g></g></g></g><defs><filter id="omx-pipeline-drop-shadow" height="130%" width="130%"><feDropShadow dx="4" dy="4" stdDeviation="0" flood-opacity="0.06" flood-color="#000000"></feDropShadow></filter></defs><defs><filter id="omx-pipeline-drop-shadow-small" height="150%" width="150%"><feDropShadow dx="2" dy="2" stdDeviation="0" flood-opacity="0.06" flood-color="#000000"></feDropShadow></filter></defs><linearGradient id="omx-pipeline-gradient" gradientUnits="objectBoundingBox" x1="0%" y1="0%" x2="100%" y2="0%"><stop offset="0%" stop-color="hsl(40.5882352941, 60%, 83.3333333333%)" stop-opacity="1"></stop><stop offset="100%" stop-color="hsl(-79.4117647059, 60%, 83.3333333333%)" stop-opacity="1"></stop></linearGradient></svg>
+</div>
+      <details class="code-link"><summary>Mermaid 원본</summary><pre>flowchart TB
+  human[&quot;실물 · 사람 시연&quot;]
+  rules[&quot;가상 · 스크립트 시연&quot;]
+  tune[&quot;RL1 · 시연 규칙 탐색&quot;]
+  data[&quot;LeRobot · 영상과 관절 기록&quot;]
+  act[&quot;ACT · 다음 동작을 묶어서 예측&quot;]
+  sim[&quot;시뮬레이션에서 반 접기 평가&quot;]
+  adjust[&quot;RL2 · 놓기 직전 손끝 보정&quot;]
+  real[&quot;실물에서 새 시작 위치로 검증&quot;]
+
+  human --&gt; data
+  tune --&gt; rules --&gt; data
+  data --&gt; act
+  act --&gt;|&quot;ACT 단독&quot;| sim
+  act --&gt; adjust --&gt; sim
+  act -.-&gt; real
+  sim -.-&gt;|&quot;전이 검증&quot;| real
+
+  classDef input fill:#f0f5f4,stroke:#809b98,color:#1c3c3b,stroke-width:1.4px
+  classDef imitation fill:#d9f1eb,stroke:#0f766e,color:#104643,stroke-width:1.6px
+  classDef reinforcement fill:#ffeddd,stroke:#ae4a23,color:#763419,stroke-width:1.5px
+  classDef eval fill:#e7eefb,stroke:#4b6290,color:#283b60,stroke-width:1.5px
+  class human,rules input
+  class data,act imitation
+  class tune,adjust reinforcement
+  class sim,real eval</pre></details>
+      <figcaption>실물 시연과 가상 시연은 각각 ACT를 학습시키는 두 경로다. 실선은 수집·학습·시뮬레이션 평가 흐름이고, 점선은 앞으로 실물에서 확인할 경로다.</figcaption>
+    </figure>
+    <div class="method-notes">
+      <article class="surface imitation">
+        <h3>모방학습으로 기본 동작을 익힌다</h3>
+        <p>사람이 리더 팔을 움직이면 작업대의 팔로워 두 대가 따라 한다. 팀 실데이터에는 <strong>시연 50회</strong>가 있다. 시뮬레이션에서는 스크립트가 시연을 만든다. 양쪽 경로 모두 LeRobot 형식으로 영상과 관절 명령을 기록하고, ACT가 이를 따라 다음 동작을 묶음으로 예측하도록 학습한 뒤 새로운 시작 자리에서 평가한다.</p>
+        <p>시연 행동이 정답이어서 별도로 보상을 설계하지 않아도 기본 동작을 빠르게 얻는다. 시연에 없던 미끄러짐이 생기면 다음 관찰도 달라져 작은 오차가 쌓인다. 이를 <strong>공변량 변화</strong>라고 한다. 시연의 정확도와 다양성은 행동 복제로 기대할 수 있는 성능의 상한을 좌우한다.</p>
+        <p class="refs"><a href="https://huggingface.co/datasets/dustin1533/omx_dual_towel_t1/resolve/58aa8ab12c097bbd3d6aee83d81f7622b00e652c/meta/info.json">실데이터 meta/info.json</a><a href="https://arxiv.org/abs/2304.13705">ACT 논문</a><a href="https://huggingface.co/docs/lerobot/lerobot-dataset-v3">LeRobot 데이터셋</a><a href="https://proceedings.mlr.press/v15/ross11a.html">공변량 변화 논문</a></p>
+      </article>
+      <article class="surface reinforcement">
+        <h3>OMX에서 보상을 쓰는 두 지점</h3>
+        <p><strong>RL1 · 시연을 만들기 전.</strong> 점수가 높은 후보 주변을 다시 시험하는 CEM 탐색으로 스크립트의 놓는 위치·높이, 손을 빼는 거리와 손끝 각도 등을 조정한다. 찾은 설정으로 시연을 다시 모아 ACT를 학습한다.</p>
+        <p><strong>RL2 · ACT를 학습한 뒤.</strong> ACT를 고정하고 수건을 놓기 직전 양쪽 손끝의 앞뒤·좌우 보정량을 한 번 정한다. 같은 시작에서 여러 보정으로 끝까지 접어 보고, 접힌 모서리 오차와 통과 여부 등이 반영된 보상으로 어떤 보정을 낼지 배운다.</p>
+        <p class="refs"><a href="https://github.com/konor123/omx-dual-arm/blob/4d77b00c5b9f1d9ba78f518869410e5cddcbfcb6/sim/omx_sim/cem.py">sim/omx_sim/cem.py</a><a href="https://github.com/konor123/omx-dual-arm/blob/4d77b00c5b9f1d9ba78f518869410e5cddcbfcb6/sim/omx_sim/residual.py">sim/omx_sim/residual.py</a><a href="https://arxiv.org/abs/1812.03201">잔차 강화학습 논문</a></p>
+      </article>
+    </div>
+  </div>
+
+  <div class="table-wrap surface">
+    <table>
+      <caption>두 학습법 비교</caption>
+      <thead><tr><th scope="col">구분</th><th scope="col">모방학습</th><th scope="col">강화학습</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">학습 신호</th><td>시연에서 실제로 낸 행동</td><td>시도 결과에 매긴 보상</td></tr>
+        <tr><th scope="row">기대 효과</th><td>처음부터 쓸 만한 동작 확보</td><td>시연이 보여 준 수준을 넘어설 가능성</td></tr>
+        <tr><th scope="row">병목</th><td>시연 범위를 벗어나면 오차 누적</td><td>많은 반복과 목표에 맞는 보상 설계</td></tr>
+        <tr><th scope="row">OMX 적용</th><td>LeRobot 형식으로 저장한 시연으로 ACT를 학습한다.</td><td>RL1로 시연 규칙 탐색, RL2로 ACT의 놓기 보정</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <figure class="surface curve">
+    <h3>학습 곡선 개념도</h3>
+    <svg viewBox="0 0 590 258" role="img" aria-labelledby="curve-title curve-desc">
+      <title id="curve-title">시연으로 기본 동작을 빠르게 얻고 강화학습으로 더 나은 동작을 탐색하는 개념도</title>
+      <desc id="curve-desc">가로축은 학습 진행, 세로축은 작업 성능이다. 모방학습은 시연 수준에 빠르게 이르고, 이어지는 강화학습은 이를 넘을 가능성이 있다. 맨 처음부터 강화학습을 하면 이 그림에서는 초반 탐색이 더 오래 걸린다. 가상의 예시다.</desc>
+      <defs><marker id="chart-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="m0 0 8 4-8 4Z" fill="#677e84"/></marker></defs>
+      <path d="M63 205H552M63 205V22" stroke="#677e84" stroke-width="1.5" marker-end="url(#chart-arrow)" fill="none"/>
+      <path d="M64 100H535" stroke="#9ab5b0" stroke-width="1.5" stroke-dasharray="5 5"/>
+      <path d="M67 194C147 194 205 185 263 175S394 142 530 118" fill="none" stroke="#687982" stroke-width="3" stroke-dasharray="2 7" stroke-linecap="round"/>
+      <path d="M67 194C105 190 127 148 161 120Q195 96 247 100" fill="none" stroke="#096c61" stroke-width="4" stroke-linecap="round"/>
+      <path d="M247 100C300 100 324 89 361 69S454 42 529 38" fill="none" stroke="#a54b24" stroke-width="4" stroke-dasharray="9 5" stroke-linecap="round"/>
+      <circle cx="247" cy="100" r="5.5" fill="white" stroke="#096c61" stroke-width="3"/>
+      <g font-size="17" fill="#385358">
+        <text x="65" y="18">작업 성능</text><text x="552" y="235" text-anchor="end">학습 진행</text>
+        <text x="95" y="91">시연 수준</text><text x="526" y="29" text-anchor="end" fill="#8c3f20">개선이 가능한 경로</text>
+      </g>
+    </svg>
+    <div class="curve-legend"><span class="key">모방학습</span><span class="key rl">이어 붙인 강화학습</span><span class="key scratch">처음부터 강화학습</span></div>
+    <figcaption>학습 순서의 의도를 보여 주는 가상의 곡선이다. OMX의 측정치는 아래 그래프에 있다. <a href="https://arxiv.org/abs/1709.10089">시연 기반 강화학습 논문</a></figcaption>
+  </figure>
+  <p style="margin-top: 1rem">실팔에서 탐색을 반복하면 수건을 다시 펴고 로봇을 초기화하는 데 시간이 걸리고, 미숙한 동작은 충돌 위험을 높인다. OMX는 시뮬레이션에서 그 탐색을 했다. 실제 수건의 마찰·접힘과 카메라 영상이 가상 환경과 다르면 같은 정책도 다르게 움직인다. 이 차이를 넘어 실물로 옮기는 문제를 <strong>Sim-to-Real</strong>이라고 한다. <a href="https://arxiv.org/abs/1703.06907">시뮬레이션에서 실물로 전이하는 연구</a></p>
+</section>
+
+<section id="results">
+  <h2>스크립트는 개선됐고, ACT의 통과 수는 줄었다</h2>
+  <p class="results-intro">각 배치에서 학습에 쓰지 않은 같은 시작 조건 30곳(시드 50000–50029)을 정책별로 평가했다. 두 그리퍼가 열린 뒤 수건에서 50 mm 이상 떨어진 첫 순간에 양쪽 모서리가 각각 목표 15 mm 이내여야 한다. 매트 이탈과 충돌 방지 정지는 실패다. 270·300 mm는 두 팔의 첫 관절 축 간격이다. <a href="https://github.com/konor123/omx-dual-arm/blob/4d77b00c5b9f1d9ba78f518869410e5cddcbfcb6/specs/SPEC-400-trials-eval.md">평가 규약 SPEC-400</a></p>
+  <figure class="surface results" aria-labelledby="results-title">
+    <h3 id="results-title">시뮬레이션 반 접기 통과율</h3>
+    <p class="code-link">막대는 통과율, 검은 가로선은 각 통과율의 95% 윌슨 신뢰구간이다.</p>
+    <div class="chart">
+    <h4>270 mm · 실측 배치를 반영한 시뮬레이션</h4>
+    <ol aria-label="270 mm 반 접기 통과 수와 95% 신뢰구간">
+    <li class="bar-row script" style="--rate:33.333%;--low:19.2%;--high:51.2%">
+      <span class="bar-label">스크립트 · 손으로 조정</span>
+      <span class="track" aria-hidden="true"><span class="fill"></span><span class="ci"></span></span>
+      <span class="bar-value"><strong>10/30</strong> 19.2–51.2%</span>
+      <a class="bar-source" href="https://github.com/konor123/omx-dual-arm/blob/4d77b00c5b9f1d9ba78f518869410e5cddcbfcb6/sim/results/2026-12-08-layout270/eval_expert_default/summary.json"><code>sim/results/2026-12-08-layout270/eval_expert_default/summary.json</code></a>
+    </li>
+    <li class="bar-row script-tuned" style="--rate:50.000%;--low:33.2%;--high:66.8%">
+      <span class="bar-label">스크립트 · RL1 적용</span>
+      <span class="track" aria-hidden="true"><span class="fill"></span><span class="ci"></span></span>
+      <span class="bar-value"><strong>15/30</strong> 33.2–66.8%</span>
+      <a class="bar-source" href="https://github.com/konor123/omx-dual-arm/blob/4d77b00c5b9f1d9ba78f518869410e5cddcbfcb6/sim/results/2026-12-08-layout270/eval_expert_rl1/summary.json"><code>sim/results/2026-12-08-layout270/eval_expert_rl1/summary.json</code></a>
+    </li>
+    <li class="bar-row base" style="--rate:26.667%;--low:14.2%;--high:44.4%">
+      <span class="bar-label">ACT 단독</span>
+      <span class="track" aria-hidden="true"><span class="fill"></span><span class="ci"></span></span>
+      <span class="bar-value"><strong>8/30</strong> 14.2–44.4%</span>
+      <a class="bar-source" href="https://github.com/konor123/omx-dual-arm/blob/4d77b00c5b9f1d9ba78f518869410e5cddcbfcb6/sim/results/2026-12-08-layout270/eval_act/summary.json"><code>sim/results/2026-12-08-layout270/eval_act/summary.json</code></a>
+    </li>
+    <li class="bar-row act-tuned" style="--rate:13.333%;--low:5.3%;--high:29.7%">
+      <span class="bar-label">RL1 시연으로 학습한 ACT</span>
+      <span class="track" aria-hidden="true"><span class="fill"></span><span class="ci"></span></span>
+      <span class="bar-value"><strong>4/30</strong> 5.3–29.7%</span>
+      <a class="bar-source" href="https://github.com/konor123/omx-dual-arm/blob/4d77b00c5b9f1d9ba78f518869410e5cddcbfcb6/sim/results/2026-12-08-layout270/eval_act_rl1/summary.json"><code>sim/results/2026-12-08-layout270/eval_act_rl1/summary.json</code></a>
+    </li>
+    <li class="bar-row corrected" style="--rate:20.000%;--low:9.5%;--high:37.3%">
+      <span class="bar-label">ACT + RL2 · 영상 보정</span>
+      <span class="track" aria-hidden="true"><span class="fill"></span><span class="ci"></span></span>
+      <span class="bar-value"><strong>6/30</strong> 9.5–37.3%</span>
+      <a class="bar-source" href="https://github.com/konor123/omx-dual-arm/blob/4d77b00c5b9f1d9ba78f518869410e5cddcbfcb6/sim/results/2026-12-08-layout270/eval_act_rl2_image/summary.json"><code>sim/results/2026-12-08-layout270/eval_act_rl2_image/summary.json</code></a>
+    </li>
+    </ol>
+    <div class="axis-row" aria-hidden="true"><div class="axis"><span>0%</span><span>25%</span><span>50%</span><span>75%</span><span>100%</span></div></div>
+    </div>
+    <div class="chart">
+    <h4>300 mm · ACT와 RL2 비교</h4>
+    <ol aria-label="300 mm 반 접기 통과 수와 95% 신뢰구간">
+    <li class="bar-row base" style="--rate:33.333%;--low:19.2%;--high:51.2%">
+      <span class="bar-label">ACT 단독</span>
+      <span class="track" aria-hidden="true"><span class="fill"></span><span class="ci"></span></span>
+      <span class="bar-value"><strong>10/30</strong> 19.2–51.2%</span>
+      <a class="bar-source" href="https://github.com/konor123/omx-dual-arm/blob/4d77b00c5b9f1d9ba78f518869410e5cddcbfcb6/sim/results/2026-12-08-layout300/eval_b32_30k_par/summary.json"><code>sim/results/2026-12-08-layout300/eval_b32_30k_par/summary.json</code></a>
+    </li>
+    <li class="bar-row corrected" style="--rate:3.333%;--low:0.6%;--high:16.7%">
+      <span class="bar-label">ACT + RL2 · 영상 보정</span>
+      <span class="track" aria-hidden="true"><span class="fill"></span><span class="ci"></span></span>
+      <span class="bar-value"><strong>1/30</strong> 0.6–16.7%</span>
+      <a class="bar-source" href="https://github.com/konor123/omx-dual-arm/blob/4d77b00c5b9f1d9ba78f518869410e5cddcbfcb6/sim/results/2026-12-08-layout300/eval_b32_rl2_image/summary.json"><code>sim/results/2026-12-08-layout300/eval_b32_rl2_image/summary.json</code></a>
+    </li>
+    </ol>
+    <div class="axis-row" aria-hidden="true"><div class="axis"><span>0%</span><span>25%</span><span>50%</span><span>75%</span><span>100%</span></div></div>
+    </div>
+    <figcaption>각 행의 경로는 집계 원본이다. 같은 시작 조건에서의 정책 차이는 시행별 결과를 짝지어 평가한다. <a href="https://www.itl.nist.gov/div898/handbook/prc/section2/prc241.htm">NIST 신뢰구간 설명</a> · <a href="omx-시뮬레이션-실험설계-결과-2026-12-12.html">전체 실험 설계와 짝 비교</a></figcaption>
+  </figure>
+  <div class="note-grid">
+    <article class="surface">
+      <h3>RL1이 나아지게 한 것은 시연 생성</h3>
+      <p>270 mm에서 스크립트 통과 수가 늘었고, 필요한 통과 시연을 모으는 데 걸린 시도도 줄었다. 그 시연으로 다시 학습한 ACT의 통과 수는 줄었다. 시연 성공률이 높아져도 ACT는 스크립트가 쓰는 상태를 그대로 보지 못하며, 실행 중 작은 오차가 다음 동작에 이어질 수 있다.</p>
+      <p class="refs"><a href="https://github.com/konor123/omx-dual-arm/blob/4d77b00c5b9f1d9ba78f518869410e5cddcbfcb6/sim/results/2026-12-08-layout270/demo_ds_summary.json">sim/results/2026-12-08-layout270/demo_ds_summary.json</a><a href="https://github.com/konor123/omx-dual-arm/blob/4d77b00c5b9f1d9ba78f518869410e5cddcbfcb6/sim/results/2026-12-08-layout270/demo_ds_rl1_summary.json">sim/results/2026-12-08-layout270/demo_ds_rl1_summary.json</a></p>
+    </article>
+    <article class="surface">
+      <h3>RL2가 줄인 오차와 통과 기준은 다르게 움직였다</h3>
+      <p>270 mm에서 영상 보정은 더 나쁜 쪽 모서리 오차의 중앙값을 줄였지만 통과 수는 줄었다. 다른 시작 자리 묶음에서는 통과 수가 늘었고, 학습에 쓰지 않은 두 묶음을 합쳐도 뚜렷한 개선이 확인되지 않았다. 300 mm에서도 영상 보정을 붙인 ACT의 통과 수가 줄었다.</p>
+      <p><strong>가능한 원인.</strong> 보상은 크게 벗어난 실패를 줄여도 점수를 올려 준다. 한 번 정한 보정이 이미 잘 맞을 수건까지 밀면, 큰 오차를 줄이면서도 정해진 허용 오차에 들어오는 시행은 줄어들 수 있다.</p>
+      <p><span class="unknown">확인 안 됨</span>보상 설계와 한 번뿐인 보정이 통과 감소에 각각 얼마나 영향을 줬는지.</p>
+      <p class="refs"><a href="https://github.com/konor123/omx-dual-arm/blob/4d77b00c5b9f1d9ba78f518869410e5cddcbfcb6/sim/results/2026-12-08-layout270/progress.md">sim/results/2026-12-08-layout270/progress.md</a><a href="https://github.com/konor123/omx-dual-arm/blob/4d77b00c5b9f1d9ba78f518869410e5cddcbfcb6/docs/sim-rl-report-2026-12-08.md">docs/sim-rl-report-2026-12-08.md</a></p>
+    </article>
+  </div>
+</section>
+
+<section id="next">
+  <h2>실데이터에서 확인할 것은 실제로 접히는가다</h2>
+  <p>별도 작업자가 팀 실데이터로 새 ACT를 학습 중이다(작업 현황 기준). 실제 카메라 영상과 사람이 조작할 때의 관절 기록을 사용하면 실제 작업대에서 보이는 천 모양과 조작 패턴을 더 잘 반영할 수 있다. <a href="./omx-실데이터-모방강화학습-계획-2026-12-12.html">실데이터 학습·평가 계획</a></p>
+  <ol class="verify">
+    <li class="surface"><strong>영상 기록으로 먼저 비교.</strong> 학습에 사용하지 않고 따로 남겨 둔 시연에서 예측한 관절 움직임이 기록과 얼마나 맞는지 본다.</li>
+    <li class="surface"><strong>실제 팔에서 반복 평가.</strong> 같은 새 시작 위치 묶음으로 기준 ACT와 새 ACT를 비교해 통과율, 95% 신뢰구간, 놓기·매트 이탈·안전 정지 같은 실패 단계를 기록한다.</li>
+    <li class="surface"><strong>보정의 효과를 따로 확인.</strong> 카메라와 동작 명령의 정합을 확인한 뒤, 같은 ACT에 RL2를 붙인 조건과 붙이기 전 조건을 같은 시작 자리에서 비교한다.</li>
+  </ol>
+  <p><span class="unknown">확인 안 됨</span>진행 중인 새 실데이터 ACT의 학습 결과와 반복 실물 성공률.</p>
+  <p><span class="unknown">확인 안 됨</span>시뮬레이션에서 학습한 RL2 보정의 실물 효과.</p>
+</section>
+
+<section id="reading">
+  <h2>관련 문서</h2>
+  <ul class="references">
+    <li><a href="./omx-시뮬레이션-보고서-2026-12-12.html">시뮬레이션 구성과 실행 결과</a></li>
+    <li><a href="./omx-시뮬레이션-실험설계-결과-2026-12-12.html">여섯 실험의 설계와 결과</a></li>
+    <li><a href="./ACT-LeRobot-설명-2026-12-12.html">ACT 구조와 LeRobot 데이터</a></li>
+    <li><a href="./omx-실데이터-모방강화학습-계획-2026-12-12.html">실데이터 모방·강화학습 계획</a></li>
+    <li><a href="OMX%20%EC%9A%A9%EC%96%B4%EC%A7%91%20%E2%80%94%20%EB%AA%A8%EB%B0%A9%ED%95%99%EC%8A%B5%C2%B7%EA%B0%95%ED%99%94%ED%95%99%EC%8A%B5%C2%B7%EC%8B%9C%EB%AE%AC%EB%A0%88%EC%9D%B4%EC%85%98.md">OMX 용어집</a></li>
+  </ul>
+</section>
+</main>
+</div>
+</body>
+</html>
